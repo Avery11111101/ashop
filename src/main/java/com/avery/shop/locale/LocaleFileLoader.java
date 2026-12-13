@@ -140,7 +140,7 @@ public final class LocaleFileLoader {
                 File cacheFile = new File(cacheDir, "cache_zh_tw.json");
                 File tempFile = new File(cacheDir, "cache_zh_tw.json.tmp");
 
-                plugin.getLogger().info("正在於背景非同步下載 1.21 繁體中文 (zh_tw.json) 官方語言包…");
+                plugin.getLogger().info("正在於背景非同步下載繁體中文 (zh_tw.json) 官方語言包…");
                 boolean success = downloadOfficialJson(plugin, tempFile);
                 if (success) {
                     try {
@@ -187,6 +187,8 @@ public final class LocaleFileLoader {
 
     private static boolean downloadOfficialJson(ShopPlugin plugin, File targetFile) {
         String[] urls = new String[] {
+            "https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/26.4/assets/minecraft/lang/zh_tw.json",
+            "https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/26.3/assets/minecraft/lang/zh_tw.json",
             "https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.21.1/assets/minecraft/lang/zh_tw.json",
             "https://raw.githubusercontent.com/misode/misode.github.io/main/assets/1.21/assets/minecraft/lang/zh_tw.json"
         };

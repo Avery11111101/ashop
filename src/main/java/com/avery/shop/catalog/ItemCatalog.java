@@ -131,7 +131,7 @@ public final class ItemCatalog {
 
         if (name.contains("SWORD") || name.equals("BOW") || name.contains("_BOW") || name.contains("BOW_") || name.contains("CROSSBOW")
                 || name.contains("TRIDENT") || name.contains("MACE") || name.contains("ARROW")
-                || name.equals("WIND_CHARGE")) return ItemCategory.WEAPONS;
+                || name.equals("WIND_CHARGE") || name.equals("ICE_BALL")) return ItemCategory.WEAPONS;
         if (name.contains("HELMET") || name.contains("CHESTPLATE")
                 || name.contains("LEGGINGS") || name.contains("BOOTS")
                 || name.contains("SHIELD") || name.contains("ELYTRA")

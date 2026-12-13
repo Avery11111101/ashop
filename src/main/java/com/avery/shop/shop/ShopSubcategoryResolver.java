@@ -358,10 +358,10 @@ public final class ShopSubcategoryResolver {
                 || name.equals("MUD") || name.equals("MUDDY_MANGROVE_ROOTS") || name.equals("CLAY")
                 || name.equals("GRAVEL") || name.equals("SAND") || name.equals("RED_SAND")
                 || name.equals("SOUL_SAND") || name.equals("SOUL_SOIL") || name.equals("SNOW_BLOCK")
-                || name.equals("SNOW") || name.contains("ICE") || name.equals("PACKED_ICE")
-                || name.equals("BLUE_ICE") || name.equals("FARMLAND") || name.equals("DIRT_PATH")
-                || name.equals("SUSPICIOUS_SAND") || name.equals("SUSPICIOUS_GRAVEL")
-                || name.contains("SULFUR");
+                || name.equals("SNOW") || name.contains("ICE") || name.contains("ICICLE")
+                || name.equals("PACKED_ICE") || name.equals("BLUE_ICE") || name.equals("FARMLAND")
+                || name.equals("DIRT_PATH") || name.equals("SUSPICIOUS_SAND")
+                || name.equals("SUSPICIOUS_GRAVEL") || name.contains("SULFUR");
     }
 
     private static boolean isFunctionalBlock(String name, Material material) {
