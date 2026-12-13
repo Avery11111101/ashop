@@ -1,7 +1,6 @@
 package com.avery.shop.gui;
 
 import com.avery.shop.shop.ShopManager;
-import org.bukkit.event.player.AsyncPlayerChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;

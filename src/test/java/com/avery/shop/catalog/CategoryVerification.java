@@ -142,6 +142,18 @@ public class CategoryVerification {
         verifyIfPresent(catalog, "SHELF_MUSHROOM", ItemCategory.BLOCKS, "natural/flowers");
         verifyIfPresent(catalog, "RED_SHRUB", ItemCategory.BLOCKS, "natural/flowers");
 
+        // 5b. 26.4 (Deep Freeze) 新增物品相容性動態驗證
+        verifyIfPresent(catalog, "PACKED_ICE_BRICKS", ItemCategory.BLOCKS, "building/stone");
+        verifyIfPresent(catalog, "SNOW_BRICKS", ItemCategory.BLOCKS, "building/stone");
+        verifyIfPresent(catalog, "CALCITE_BRICKS", ItemCategory.BLOCKS, "building/stone");
+        verifyIfPresent(catalog, "CHISELED_SOULSHALE", ItemCategory.BLOCKS, "building/stone");
+        verifyIfPresent(catalog, "BRITTLE_ICE", ItemCategory.BLOCKS, "natural/terrain");
+        verifyIfPresent(catalog, "ICICLE", ItemCategory.BLOCKS, "natural/terrain");
+        verifyIfPresent(catalog, "ICE_CRYSTAL", ItemCategory.BLOCKS, "natural/terrain");
+        verifyIfPresent(catalog, "ICE_BALL", ItemCategory.WEAPONS, "special");
+        verifyIfPresent(catalog, "MUSIC_DISC_FLURRY", ItemCategory.MISC, "other");
+        verifyIfPresent(catalog, "FROSTBITE_SPAWN_EGG", ItemCategory.SPAWN_EGGS, "hostile");
+
         // 6. 靜態字串防回歸檢驗：確保 STRAW_BED 等非礦物絕不被 isMineral 誤判
         if (ItemCatalog.isMineral("STRAW_BED", null)) {
             throw new AssertionError("Regression: STRAW_BED must not be recognized as mineral!");
@@ -174,7 +186,7 @@ public class CategoryVerification {
             assertCategory(catalog, mat, expectedCat);
             assertSubcategory(expectedCat, mat, expectedSub);
         } else {
-            System.out.println("Notice: 26.3 material " + materialName + " not present in current test classpath (skipped)");
+            System.out.println("Notice: 26.3/26.4 material " + materialName + " not present in current test classpath (skipped)");
         }
     }
 }

@@ -1,6 +1,7 @@
 name: ashop
 version: '${version}'
 main: com.avery.shop.ShopPlugin
+# 維持 26.3 以同時相容 Paper 26.3 與 26.4 伺服器
 api-version: '26.3'
 description: ashop - 動態經濟商店：越買越貴、越賣越便宜、物以稀為貴
 author: Avery
