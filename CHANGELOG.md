@@ -3,6 +3,20 @@
 All notable changes to ashop are documented here.  
 ashop 的所有重要變更皆記錄於此。
 
+## [1.11.0] - 2026-12-13
+
+### Compatibility & CI/CD / 版本相容性與自動化發布
+- **Paper 26.4 Compatibility (Paper 26.4 雙版本相容支援)**:
+  - Maintained `api-version: '26.3'` in `plugin.yml` to support both Paper 26.3 and 26.4 servers seamlessly.
+  - Mapped 26.4 new projectile `ICE_BALL` to `WEAPONS` in `ItemCatalog` and `ICICLE` to `natural/terrain` in `ShopSubcategoryResolver` (alongside stone-building normalization for `PACKED_ICE_BRICKS`, `SNOW_BRICKS`, `CALCITE_BRICKS`, `CHISELED_SOULSHALE`).
+  - Added `26.4` and `26.3` official `zh_tw.json` language pack sources in `LocaleFileLoader` and expanded `CategoryVerification` tests for 26.4 items.
+- **GitHub Actions CI/CD & Modrinth Release**:
+  - Added `.github/workflows/release.yml` for automated builds, timestamped pre-releases, tagged releases, and Modrinth publishing (`26.3`, `26.4`).
+  **Paper 26.4 相容與自動化發布**：
+  - 維持 `api-version: '26.3'` 實現 Paper 26.3 與 26.4 雙版本無縫相容。
+  - 補齊 26.4 新增物品分類（`ICE_BALL` 歸入武器、`ICICLE` 歸入自然地形等）與 `26.4`/`26.3` 官方繁體中文語言包優先來源，並擴充單元驗證測試。
+  - 新增 GitHub Actions 自動編譯、預發佈／正式發佈與 Modrinth 同步上架流程。
+
 ## [1.10.1] - 2026-10-23
 
 ### Security / 安全性加固與修復

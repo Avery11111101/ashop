@@ -8,7 +8,7 @@
 
 > **Dynamic Economy Shop** — prices shift with supply and demand. Buy↑ Sell↓ Scarcity matters.
 
-A Paper **26.1.x ~ 26.2** plugin built around a **player-driven dynamic market**, with a full vanilla catalog, multi-language search, and NBT trading.
+A Paper **26.1.x ~ 26.4** plugin built around a **player-driven dynamic market**, with a full vanilla catalog, multi-language search, and NBT trading.
 
 ---
 

@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "com.avery"
-version = "1.10.1"
+version = "1.11.0"
 
 layout.buildDirectory.set(file("${System.getProperty("user.home")}/.gradle_ashop_build"))
 
