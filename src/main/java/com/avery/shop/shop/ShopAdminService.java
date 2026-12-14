@@ -48,7 +48,9 @@ public final class ShopAdminService {
             new ConfigField("reversion-interval", "dynamic-pricing.auto-reversion.interval-minutes", ConfigValueType.INTEGER, 1, 1440, 5),
             new ConfigField("reversion-increase", "dynamic-pricing.auto-reversion.increase-rate-percent", ConfigValueType.PERCENT, 0, 100, 0.5),
             new ConfigField("reversion-decrease", "dynamic-pricing.auto-reversion.decrease-rate-percent", ConfigValueType.PERCENT, 0, 100, 0.5),
-            new ConfigField("max-buy", "gui.max-buy-amount", ConfigValueType.INTEGER, 1, 100000, 1)
+            new ConfigField("max-buy", "gui.max-buy-amount", ConfigValueType.INTEGER, 1, 100000, 1),
+            new ConfigField("confirm-before-buy", "gui.confirm-before-buy", ConfigValueType.BOOLEAN, 0, 1, 1),
+            new ConfigField("show-pack-category", "integration.acheckin.show-pack-category", ConfigValueType.BOOLEAN, 0, 1, 1)
     );
 
     private final ShopPlugin plugin;

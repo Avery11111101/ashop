@@ -64,6 +64,8 @@ dynamic-pricing:
 - **Discord 線上商店預覽與購買** — 中文斜線指令 `/商店`、動態選單與 DiscordSRV 帳號繫結、背包空間防呆交割
 
 - **Discord 每日/每週/每月營運報表** — 斜線指令 `/report` 查詢，Bot 頻道附帶永久按鈕與下拉選單（切換熱門商品 Top 10、活躍玩家榜與系統明細），支援定期自動推播與 Webhook
+- **跨插件禮包商店連動 (`acheckin`)** — 若伺服器同時安裝 `acheckin`，商店主面板自動顯示「禮包商店」入口卡片，點擊可直接開啟每日簽到／隨機禮包商店並支援一鍵返回（管理員可 `Shift + 右鍵` 隱藏或於設定恢復）
+- **購買前確認與個人偏好設定** — 支援全域預設 `gui.confirm-before-buy` 與玩家個人三態偏好（跟隨全域 / 手動開啟 / 手動關閉）；可透過 GUI 角落設定按鈕、確認視窗快捷關閉或 `/shop confirm [on|off|toggle|reset]` 隨時切換
 - **GitHub Releases 自動更新與設定檔無縫銜接** — 支援遊戲內指令 `/shop update` 非同步檢查與下載最新發布版本；支援伺服器開機自動檢查/下載（預設關閉，可於設定檔自訂開啟）；外掛升級時自動無痛銜接保留所有自訂設定並補全新項目與中文註解（附帶自動備份）
 - **多語搜尋** — 物品 ID + 本地化名稱，支援自訂語系檔
 - **遊戲內語言切換** — `/lang`，可在 config 新增任意語言
@@ -166,6 +168,14 @@ languages:
     zh_tw: 繁體中文
     en_us: English
     ja_jp: 日本語          # 自訂語言：新增代碼 + 建立 locales/ja_jp.properties
+
+gui:
+  confirm-before-buy: true  # 全域預設：購買商品前是否彈出確認視窗
+
+integration:
+  acheckin:
+    notify-missing: true      # 未安裝 acheckin 時是否對管理員顯示整合引導
+    show-pack-category: true  # 是否於主面板顯示禮包商店分類入口
 ```
 
 - 語系檔：`plugins/ashop/locales/`（首次啟動自動釋出 `zh_tw`、`en_us`、`_template`）

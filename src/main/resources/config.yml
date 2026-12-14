@@ -3,7 +3,7 @@
 # ==========================================
 
 # 設定檔版本（請勿手動修改，用於新版本自動銜接升級）
-config-version: 3
+config-version: 4
 
 # GitHub Releases 自動更新設定 (方案 C 雙重推播制)
 updater:
@@ -170,6 +170,16 @@ gui:
   rows: 6
   items-per-page: 45
   max-buy-amount: 2304   # 單次購買上限（自訂數量）
+  # 全域預設：購買商品前是否彈出確認視窗（預設 true）
+  confirm-before-buy: true
+
+# 跨插件整合設定 (如 acheckin 每日簽到與隨機禮包)
+integration:
+  acheckin:
+    # 未安裝 acheckin 時，是否於開機與管理員進服時發送引導提示
+    notify-missing: true
+    # 同時安裝 acheckin 時，是否在商店主面板顯示「禮包」分類入口
+    show-pack-category: true
 
 search:
   min-length: 1

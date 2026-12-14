@@ -254,6 +254,9 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
                     player.sendMessage("§c[商店] 上架失敗，請檢查分類是否存在或後台日誌！");
                 }
             }
+            case "confirm", "購買確認" -> {
+                handleConfirmCommand(player, args);
+            }
             default -> sendHelp(sender);
         }
         return true;
@@ -485,6 +488,44 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
         return false;
     }
 
+    private void handleConfirmCommand(Player player, String[] args) {
+        var locale = plugin.getLocaleService();
+        var settings = plugin.getPlayerSettingsService();
+        if (settings == null) {
+            player.sendMessage("§c" + locale.msg(player, "msg.cmd.gui-not-ready"));
+            return;
+        }
+
+        if (args.length < 2 || args[1].equalsIgnoreCase("toggle") || args[1].equals("切換")) {
+            settings.cycleConfirmPreference(player.getUniqueId());
+        } else {
+            String sub = args[1].toLowerCase(java.util.Locale.ROOT);
+            switch (sub) {
+                case "on", "enable", "true", "開啟", "開" ->
+                        settings.setConfirmPreference(player.getUniqueId(), com.avery.shop.shop.PlayerSettingsService.ConfirmPreference.ENABLED);
+                case "off", "disable", "false", "關閉", "關" ->
+                        settings.setConfirmPreference(player.getUniqueId(), com.avery.shop.shop.PlayerSettingsService.ConfirmPreference.DISABLED);
+                case "reset", "default", "global", "預設", "跟隨全域" ->
+                        settings.setConfirmPreference(player.getUniqueId(), com.avery.shop.shop.PlayerSettingsService.ConfirmPreference.FOLLOW_GLOBAL);
+                default -> {
+                    player.sendMessage("§c" + locale.msg(player, "msg.confirm.usage"));
+                    return;
+                }
+            }
+        }
+
+        var effective = settings.resolveEffectiveConfirm(player.getUniqueId());
+        String key = switch (effective.preference()) {
+            case FOLLOW_GLOBAL -> "msg.confirm.changed.global";
+            case ENABLED -> "msg.confirm.changed.on";
+            case DISABLED -> "msg.confirm.changed.off";
+        };
+        String stateText = effective.enabled()
+                ? locale.msg(player, "msg.gui.confirm-pref.state.on")
+                : locale.msg(player, "msg.gui.confirm-pref.state.off");
+        player.sendMessage("§a" + locale.msg(player, key, stateText));
+    }
+
     private void openShop(Player player) {
         if (checkBedrockBlocked(player)) {
             return;
@@ -501,7 +542,7 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            var options = new ArrayList<>(List.of("help", "search", "sell", "sellable", "price", "說明", "搜尋", "上架", "賣", "可收購", "價格"));
+            var options = new ArrayList<>(List.of("help", "search", "sell", "sellable", "price", "confirm", "說明", "搜尋", "上架", "賣", "可收購", "價格", "購買確認"));
             if (sender.hasPermission("ashop.admin.version") || sender.hasPermission("ashop.admin") || sender.hasPermission("shop.admin")) {
                 options.addAll(List.of("version", "ver", "about", "版本", "查看版本"));
             }
@@ -539,6 +580,9 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 3 && (args[0].equalsIgnoreCase("report") || args[0].equalsIgnoreCase("報表"))) {
             return filter(List.of("send", "discord"), args[2]);
+        }
+        if (args.length == 2 && (args[0].equalsIgnoreCase("confirm") || args[0].equals("購買確認"))) {
+            return filter(List.of("on", "off", "toggle", "reset", "開啟", "關閉", "切換", "預設", "跟隨全域"), args[1]);
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("search")) {
             return filter(List.of("diamond", "鑽石", "minecraft:stone"), args[1]);

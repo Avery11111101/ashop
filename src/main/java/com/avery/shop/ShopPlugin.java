@@ -7,10 +7,12 @@ import com.avery.shop.discord.DiscordReportScheduler;
 import com.avery.shop.discord.DiscordService;
 import com.avery.shop.economy.EconomyService;
 import com.avery.shop.gui.GuiListener;
+import com.avery.shop.integration.ACheckInBridge;
 import com.avery.shop.locale.LocaleService;
 import com.avery.shop.pricing.DynamicPricingService;
 import com.avery.shop.report.ReportService;
 import com.avery.shop.shop.AsyncSaveService;
+import com.avery.shop.shop.PlayerSettingsService;
 import com.avery.shop.shop.ShopAdminService;
 import com.avery.shop.shop.ShopConfigService;
 import com.avery.shop.shop.ShopManager;
@@ -35,6 +37,8 @@ public final class ShopPlugin extends JavaPlugin {
     private DiscordReportScheduler reportScheduler;
     private ConfigMigrationService configMigrationService;
     private UpdateService updateService;
+    private ACheckInBridge aCheckInBridge;
+    private PlayerSettingsService playerSettingsService;
 
     @Override
     public void onEnable() {
@@ -66,6 +70,9 @@ public final class ShopPlugin extends JavaPlugin {
                     + seedResult.items() + " 項物品");
         }
         shopAdminService = new ShopAdminService(this, shopConfigService);
+        playerSettingsService = new PlayerSettingsService(this);
+        playerSettingsService.load();
+        aCheckInBridge = new ACheckInBridge(this);
 
         discordWebhookService = new DiscordWebhookService(this);
         try {
@@ -102,6 +109,12 @@ public final class ShopPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new UpdateListener(this, updateService), this);
         updateService.handleStartupCheck();
 
+        if (!aCheckInBridge.isAvailable()
+                && getConfig().getBoolean("integration.acheckin.notify-missing", true)) {
+            getLogger().info("[整合引導] 未偵測到 acheckin 插件。安裝後可解鎖「主面板禮包商店連動」與「每日簽到／隨機禮包」功能："
+                    + ACheckInBridge.RELEASES_URL);
+        }
+
         getLogger().info("ashop 已啟用，目錄共 " + itemCatalog.size() + " 種物品，營運報表系統已就緒");
     }
 
@@ -126,6 +139,9 @@ public final class ShopPlugin extends JavaPlugin {
         }
         if (localeService != null) {
             localeService.savePlayerLocales();
+        }
+        if (playerSettingsService != null) {
+            playerSettingsService.save();
         }
     }
 
@@ -183,5 +199,13 @@ public final class ShopPlugin extends JavaPlugin {
 
     public UpdateService getUpdateService() {
         return updateService;
+    }
+
+    public ACheckInBridge getACheckInBridge() {
+        return aCheckInBridge;
+    }
+
+    public PlayerSettingsService getPlayerSettingsService() {
+        return playerSettingsService;
     }
 }

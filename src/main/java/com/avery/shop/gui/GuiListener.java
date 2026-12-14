@@ -104,6 +104,11 @@ public final class GuiListener implements Listener {
             return;
         }
 
+        if (session.getViewType() == GuiSession.ViewType.BUY_CONFIRM) {
+            handleBuyConfirmClick(event, player, session);
+            return;
+        }
+
         if (session.getViewType() == GuiSession.ViewType.ADMIN_ITEM_EDIT) {
             handleAdminItemEditClick(event, player, session);
             return;
@@ -528,6 +533,30 @@ public final class GuiListener implements Listener {
             return;
         }
 
+        if (slot == ShopGui.MAIN_CONFIRM_PREF_SLOT) {
+            togglePlayerConfirmPreference(player, event.getInventory(), slot);
+            return;
+        }
+
+        if (session.getPackCategorySlot() >= 0 && slot == session.getPackCategorySlot()) {
+            if (player.hasPermission("shop.admin") && isAdminEditClick(event)) {
+                var plugin = shopManager.getPlugin();
+                plugin.getConfig().set("integration.acheckin.show-pack-category", false);
+                plugin.saveConfig();
+                player.sendMessage("§e" + locale.msg(player, "msg.gui.pack.hidden"));
+                ShopGui.openMain(shopManager, player, session);
+                return;
+            }
+            var bridge = shopManager.getPlugin().getACheckInBridge();
+            if (bridge == null || !bridge.openPackShop(player, () -> {
+                var activeSession = getOrCreateSession(player);
+                ShopGui.openMain(shopManager, player, activeSession);
+            })) {
+                player.sendMessage("§c" + locale.msg(player, "msg.gui.pack.unavailable"));
+            }
+            return;
+        }
+
         var categoryId = session.getSlotSubcategoryMap().get(slot);
         if (categoryId != null) {
             if (player.hasPermission("shop.admin") && isAdminEditClick(event)) {
@@ -609,6 +638,10 @@ public final class GuiListener implements Listener {
             refreshListingView(player, session);
             return;
         }
+        if (slot == ShopGui.BROWSE_CONFIRM_PREF_SLOT && session.getViewType() != GuiSession.ViewType.LISTINGS) {
+            togglePlayerConfirmPreference(player, event.getInventory(), slot);
+            return;
+        }
 
         var listingId = session.getSlotListingMap().get(slot);
         var catalogKey = session.getSlotCatalogMap().get(slot);
@@ -643,7 +676,7 @@ public final class GuiListener implements Listener {
 
             if (isShiftLeftClick(event)) {
                 if (entry == null) return;
-                executeCatalogBuy(player, session, catalogKey, entry.getTemplate().getMaxStackSize());
+                requestCatalogBuy(player, session, catalogKey, entry.getTemplate().getMaxStackSize());
                 return;
             }
             if (isPlainRightClick(event)) {
@@ -651,7 +684,7 @@ public final class GuiListener implements Listener {
                 return;
             }
             if (isPlainLeftClick(event)) {
-                executeCatalogBuy(player, session, catalogKey, 1);
+                requestCatalogBuy(player, session, catalogKey, 1);
                 return;
             }
             return;
@@ -1063,11 +1096,11 @@ public final class GuiListener implements Listener {
             return;
         }
         if (slot == ShopGui.BUY_QTY_ONE_SLOT) {
-            executeCatalogBuy(player, session, catalogKey, 1);
+            requestCatalogBuy(player, session, catalogKey, 1);
             return;
         }
         if (slot == ShopGui.BUY_QTY_STACK_SLOT) {
-            executeCatalogBuy(player, session, catalogKey, entry.getTemplate().getMaxStackSize());
+            requestCatalogBuy(player, session, catalogKey, entry.getTemplate().getMaxStackSize());
             return;
         }
         if (slot == ShopGui.BUY_QTY_CUSTOM_SLOT) {
@@ -1084,9 +1117,73 @@ public final class GuiListener implements Listener {
         }
     }
 
+    private void togglePlayerConfirmPreference(Player player, org.bukkit.inventory.Inventory inv, int slot) {
+        var plugin = shopManager.getPlugin();
+        var settings = plugin.getPlayerSettingsService();
+        settings.cycleConfirmPreference(player.getUniqueId());
+        inv.setItem(slot, ShopGui.confirmPrefButton(shopManager, player));
+
+        var effective = settings.resolveEffectiveConfirm(player.getUniqueId());
+        var locale = plugin.getLocaleService();
+        String key = switch (effective.preference()) {
+            case FOLLOW_GLOBAL -> "msg.confirm.changed.global";
+            case ENABLED -> "msg.confirm.changed.on";
+            case DISABLED -> "msg.confirm.changed.off";
+        };
+        player.sendMessage("§a" + locale.msg(player, key,
+                effective.enabled()
+                        ? locale.msg(player, "msg.gui.confirm-pref.state.on")
+                        : locale.msg(player, "msg.gui.confirm-pref.state.off")));
+    }
+
+    private void requestCatalogBuy(Player player, GuiSession session, String catalogKey, int amount) {
+        var settings = shopManager.getPlugin().getPlayerSettingsService();
+        if (settings != null && settings.resolveEffectiveConfirm(player.getUniqueId()).enabled()) {
+            ShopGui.openBuyConfirm(shopManager, player, session, catalogKey, amount);
+            return;
+        }
+        executeCatalogBuy(player, session, catalogKey, amount);
+    }
+
+    private void handleBuyConfirmClick(InventoryClickEvent event, Player player, GuiSession session) {
+        event.setCancelled(true);
+
+        int slot = event.getRawSlot();
+        if (slot < 0 || slot >= event.getView().getTopInventory().getSize()) return;
+
+        var catalogKey = session.getPendingCatalogKey();
+        if (catalogKey == null) {
+            returnFromBuyQuantity(player, session);
+            return;
+        }
+
+        if (slot == ShopGui.BUY_CONFIRM_ACCEPT_SLOT) {
+            executeCatalogBuy(player, session, catalogKey, session.getPendingBuyAmount());
+            return;
+        }
+
+        if (slot == ShopGui.BUY_CONFIRM_CANCEL_SLOT) {
+            returnFromBuyQuantity(player, session);
+            return;
+        }
+
+        if (slot == ShopGui.BUY_CONFIRM_DISABLE_SLOT) {
+            var plugin = shopManager.getPlugin();
+            var settings = plugin.getPlayerSettingsService();
+            if (settings != null) {
+                settings.setConfirmPreference(player.getUniqueId(),
+                        com.avery.shop.shop.PlayerSettingsService.ConfirmPreference.DISABLED);
+            }
+            player.sendMessage("§e" + plugin.getLocaleService().msg(player, "msg.confirm.disabled-from-gui"));
+            returnFromBuyQuantity(player, session);
+        }
+    }
+
     private void executeCatalogBuy(Player player, GuiSession session, String catalogKey, int amount) {
         var locale = shopManager.getPlugin().getLocaleService();
         var result = shopManager.buyCatalogEntry(player, catalogKey, amount);
+        boolean inSubPromptView = session.getViewType() == GuiSession.ViewType.BUY_QUANTITY
+                || session.getViewType() == GuiSession.ViewType.BUY_CONFIRM;
         switch (result) {
             case SUCCESS -> {
                 if (amount > 1) {
@@ -1094,7 +1191,7 @@ public final class GuiListener implements Listener {
                 } else {
                     player.sendMessage("§a" + locale.msg(player, "msg.buy.success"));
                 }
-                if (session.getViewType() == GuiSession.ViewType.BUY_QUANTITY) {
+                if (inSubPromptView) {
                     returnFromBuyQuantity(player, session);
                 } else {
                     refreshListingView(player, session);
@@ -1105,7 +1202,7 @@ public final class GuiListener implements Listener {
             case ECONOMY_DISABLED -> player.sendMessage("§c" + locale.msg(player, "msg.buy.economy-disabled"));
             case NOT_FOUND -> {
                 player.sendMessage("§c" + locale.msg(player, "msg.buy.not-found"));
-                if (session.getViewType() == GuiSession.ViewType.BUY_QUANTITY) {
+                if (inSubPromptView) {
                     returnFromBuyQuantity(player, session);
                 }
             }
@@ -1182,7 +1279,7 @@ public final class GuiListener implements Listener {
                 player.sendMessage("§c" + locale.msg(player, "msg.buy.not-found"));
                 return;
             }
-            executeCatalogBuy(player, session, catalogKey, amount);
+            requestCatalogBuy(player, session, catalogKey, amount);
         });
     }
 

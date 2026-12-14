@@ -44,6 +44,16 @@ public final class ShopGui {
     public static final int BUY_QTY_CUSTOM_SLOT = 22;
     public static final int BUY_QTY_BACK_SLOT = 49;
 
+    public static final int MAIN_CONFIRM_PREF_SLOT = 53;
+    public static final int BROWSE_CONFIRM_PREF_SLOT = 51;
+    public static final int PACK_FALLBACK_SLOT = 51;
+
+    public static final int BUY_CONFIRM_ITEM_SLOT = 13;
+    public static final int BUY_CONFIRM_REASON_SLOT = 22;
+    public static final int BUY_CONFIRM_ACCEPT_SLOT = 29;
+    public static final int BUY_CONFIRM_DISABLE_SLOT = 31;
+    public static final int BUY_CONFIRM_CANCEL_SLOT = 33;
+
     private ShopGui() {}
 
     static org.bukkit.inventory.Inventory createShopInventory(
@@ -93,6 +103,26 @@ public final class ShopGui {
             slotIndex++;
         }
 
+        var bridge = manager.getPlugin().getACheckInBridge();
+        if (bridge != null && bridge.isAvailable()
+                && manager.getPlugin().getConfig().getBoolean("integration.acheckin.show-pack-category", true)) {
+            int packSlot = slotIndex < 20
+                    ? (1 + slotIndex / 5) * 9 + (2 + (slotIndex % 5))
+                    : PACK_FALLBACK_SLOT;
+            session.setPackCategorySlot(packSlot);
+
+            var packLore = new ArrayList<String>();
+            packLore.add(locale.msg(player, "msg.gui.pack.lore1"));
+            packLore.add(locale.msg(player, "msg.gui.pack.lore2"));
+            if (player.hasPermission("shop.admin")) {
+                packLore.add(locale.msg(player, "msg.gui.pack.admin-hide"));
+            }
+            inv.setItem(packSlot, button(
+                    Material.ENDER_CHEST,
+                    locale.msg(player, "msg.gui.pack.title"),
+                    packLore.toArray(String[]::new)));
+        }
+
         inv.setItem(SEARCH_SLOT, button(
                 Material.COMPASS,
                 locale.msg(player, "msg.gui.search.title"),
@@ -115,6 +145,7 @@ public final class ShopGui {
             inv.setItem(ShopAdminGui.ADMIN_CREATE_CATEGORY_MAIN_SLOT, ShopAdminGui.adminCreateCategoryButton(manager, player));
             inv.setItem(ShopAdminGui.ADMIN_SETTINGS_SLOT, ShopAdminGui.adminMainButton(manager, player));
         }
+        inv.setItem(MAIN_CONFIRM_PREF_SLOT, confirmPrefButton(manager, player));
 
         player.openInventory(inv);
     }
@@ -473,6 +504,7 @@ public final class ShopGui {
         }
 
         inv.setItem(BACK_SLOT, button(Material.BARRIER, locale.msg(player, "msg.gui.back")));
+        inv.setItem(BROWSE_CONFIRM_PREF_SLOT, confirmPrefButton(manager, player));
         if (player.hasPermission("shop.admin") && session.getCategoryId() != null) {
             inv.setItem(ShopAdminGui.ADMIN_CREATE_SUBCATEGORY_SLOT, ShopAdminGui.adminCreateSubcategoryButton(manager, player));
             inv.setItem(ShopAdminGui.ADMIN_CATEGORY_SLOT, ShopAdminGui.adminCategoryButton(manager, player));
@@ -666,6 +698,109 @@ public final class ShopGui {
         player.openInventory(inv);
     }
 
+    public static void openBuyConfirm(ShopManager manager, Player player, GuiSession session,
+                                      String catalogKey, int amount) {
+        var entry = manager.getCatalog().getByKey(catalogKey);
+        if (entry == null) return;
+        if (!manager.getShopConfig().isItemPurchasable(entry)) return;
+
+        int clampedAmount = Math.max(1, Math.min(amount, manager.getMaxBuyAmount()));
+        var locale = manager.getPlugin().getLocaleService();
+        session.setViewType(GuiSession.ViewType.BUY_CONFIRM);
+        session.setPendingCatalogKey(catalogKey);
+        session.setPendingBuyAmount(clampedAmount);
+        session.clearSlotMap();
+
+        var holder = new ShopInventoryHolder(ShopInventoryHolder.Kind.BUY_CONFIRM);
+        var inv = createShopInventory(holder, ROWS * 9,
+                Component.text(locale.msg(player, "msg.gui.buy-confirm.title"))
+                        .color(NamedTextColor.GOLD).decorate(TextDecoration.BOLD),
+                session);
+
+        var filler = fillerPane(" ");
+        for (int slot = 0; slot < ROWS * 9; slot++) {
+            inv.setItem(slot, filler);
+        }
+
+        var quote = manager.getCatalogPriceQuote(catalogKey);
+        var batchQuote = manager.getCatalogBatchBuyQuote(catalogKey, clampedAmount);
+        var totalStr = manager.getEconomy().format(batchQuote.totalPrice());
+        var unitStr = manager.getEconomy().format(quote.price());
+
+        var display = entry.getTemplate().clone();
+        display.setAmount(Math.min(clampedAmount, display.getMaxStackSize()));
+        var displayMeta = display.getItemMeta();
+        var displayLore = new ArrayList<Component>();
+        displayLore.add(Component.text(locale.msg(player, "msg.gui.buy-confirm.amount", clampedAmount))
+                .color(NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false));
+        displayLore.add(Component.text(locale.msg(player, "msg.gui.buy-confirm.unit-price", unitStr))
+                .color(NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false));
+        displayLore.add(Component.text(locale.msg(player, "msg.gui.buy-confirm.total", totalStr))
+                .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
+        displayMeta.lore(displayLore);
+        display.setItemMeta(displayMeta);
+        inv.setItem(BUY_CONFIRM_ITEM_SLOT, tagShopGuiItem(display));
+
+        var settingsService = manager.getPlugin().getPlayerSettingsService();
+        var effective = settingsService.resolveEffectiveConfirm(player.getUniqueId());
+        String reasonLine = switch (effective.preference()) {
+            case ENABLED -> locale.msg(player, "msg.gui.buy-confirm.reason.personal");
+            case FOLLOW_GLOBAL -> locale.msg(player, "msg.gui.buy-confirm.reason.global");
+            case DISABLED -> locale.msg(player, "msg.gui.buy-confirm.reason.global");
+        };
+
+        inv.setItem(BUY_CONFIRM_REASON_SLOT, button(
+                Material.OAK_SIGN,
+                locale.msg(player, "msg.gui.buy-confirm.reason.title"),
+                reasonLine,
+                locale.msg(player, "msg.gui.buy-confirm.reason.hint")));
+
+        inv.setItem(BUY_CONFIRM_ACCEPT_SLOT, button(
+                Material.LIME_WOOL,
+                locale.msg(player, "msg.gui.buy-confirm.accept"),
+                locale.msg(player, "msg.gui.buy-confirm.accept.lore", clampedAmount, totalStr)));
+
+        inv.setItem(BUY_CONFIRM_DISABLE_SLOT, button(
+                Material.ORANGE_STAINED_GLASS_PANE,
+                locale.msg(player, "msg.gui.buy-confirm.disable-forever"),
+                locale.msg(player, "msg.gui.buy-confirm.disable-forever.lore1"),
+                locale.msg(player, "msg.gui.buy-confirm.disable-forever.lore2")));
+
+        inv.setItem(BUY_CONFIRM_CANCEL_SLOT, button(
+                Material.RED_WOOL,
+                locale.msg(player, "msg.gui.buy-confirm.cancel"),
+                locale.msg(player, "msg.gui.buy-confirm.cancel.lore")));
+
+        player.openInventory(inv);
+    }
+
+    public static ItemStack confirmPrefButton(ShopManager manager, Player player) {
+        var locale = manager.getPlugin().getLocaleService();
+        var settings = manager.getPlugin().getPlayerSettingsService();
+        var effective = settings.resolveEffectiveConfirm(player.getUniqueId());
+
+        String stateText = effective.enabled()
+                ? locale.msg(player, "msg.gui.confirm-pref.state.on")
+                : locale.msg(player, "msg.gui.confirm-pref.state.off");
+
+        String sourceText = switch (effective.preference()) {
+            case FOLLOW_GLOBAL -> locale.msg(player, "msg.gui.confirm-pref.source.global",
+                    effective.globalDefault()
+                            ? locale.msg(player, "msg.gui.confirm-pref.state.on")
+                            : locale.msg(player, "msg.gui.confirm-pref.state.off"));
+            case ENABLED -> locale.msg(player, "msg.gui.confirm-pref.source.enabled");
+            case DISABLED -> locale.msg(player, "msg.gui.confirm-pref.source.disabled");
+        };
+
+        Material icon = effective.enabled() ? Material.LIME_DYE : Material.GRAY_DYE;
+        return button(
+                icon,
+                locale.msg(player, "msg.gui.confirm-pref.title"),
+                locale.msg(player, "msg.gui.confirm-pref.current", stateText),
+                sourceText,
+                locale.msg(player, "msg.gui.confirm-pref.click"));
+    }
+
     private static void openListingPage(ShopManager manager, Player player, GuiSession session,
                                          List<ShopListing> allListings, String title) {
         var locale = manager.getPlugin().getLocaleService();
@@ -769,6 +904,7 @@ public final class ShopGui {
                     locale.msg(player, "msg.gui.next.lore", page + 2)));
         }
         inv.setItem(BACK_SLOT, button(Material.BARRIER, locale.msg(player, "msg.gui.back")));
+        inv.setItem(BROWSE_CONFIRM_PREF_SLOT, confirmPrefButton(manager, player));
     }
 
     public static void openSellableCatalog(ShopManager manager, Player player, GuiSession session, int page) {

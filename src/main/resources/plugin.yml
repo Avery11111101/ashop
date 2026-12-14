@@ -8,6 +8,7 @@ author: Avery
 softdepend:
   - Vault
   - DiscordSRV
+  - acheckin
 
 commands:
   shop:

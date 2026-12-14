@@ -67,8 +67,13 @@ val testDynamicPricing = tasks.register<JavaExec>("testDynamicPricing") {
     mainClass.set("com.avery.shop.pricing.DynamicPricingBatchTest")
 }
 
+val testIntegrationAndSettings = tasks.register<JavaExec>("testIntegrationAndSettings") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.avery.shop.integration.IntegrationAndSettingsTest")
+}
+
 tasks.check {
-    dependsOn(verifyCategories, testMigration, testUpdate, testPriceModel, testStorageAndReport, testDynamicPricing)
+    dependsOn(verifyCategories, testMigration, testUpdate, testPriceModel, testStorageAndReport, testDynamicPricing, testIntegrationAndSettings)
 }
 
 java {

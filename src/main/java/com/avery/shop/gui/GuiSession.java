@@ -22,7 +22,7 @@ import java.util.UUID;
 public final class GuiSession {
 
     public enum ViewType {
-        MAIN, CATEGORY, ALL_ITEMS, SEARCH, LISTINGS, SELL_TO_SYSTEM, SELLABLE_ITEMS, BUY_QUANTITY,
+        MAIN, CATEGORY, ALL_ITEMS, SEARCH, LISTINGS, SELL_TO_SYSTEM, SELLABLE_ITEMS, BUY_QUANTITY, BUY_CONFIRM,
         ADMIN_ITEM_EDIT, ADMIN_CATEGORY_EDIT, ADMIN_SETTINGS, ADMIN_ADD_ITEM
     }
 
@@ -32,7 +32,9 @@ public final class GuiSession {
     private boolean sellConfirming;
     private boolean pendingShopNavigation;
     private String pendingCatalogKey;
+    private int pendingBuyAmount = 1;
     private ViewType returnViewType;
+    private int packCategorySlot = -1;
     private String categoryId;
     private String searchQuery;
     private int page;
@@ -100,6 +102,7 @@ public final class GuiSession {
         slotCatalogMap.clear();
         slotSubcategoryMap.clear();
         slotAdminConfigMap.clear();
+        packCategorySlot = -1;
     }
 
     public boolean isCatalogBrowse() {
@@ -152,6 +155,22 @@ public final class GuiSession {
 
     public void setPendingCatalogKey(String pendingCatalogKey) {
         this.pendingCatalogKey = pendingCatalogKey;
+    }
+
+    public int getPendingBuyAmount() {
+        return pendingBuyAmount;
+    }
+
+    public void setPendingBuyAmount(int pendingBuyAmount) {
+        this.pendingBuyAmount = Math.max(1, pendingBuyAmount);
+    }
+
+    public int getPackCategorySlot() {
+        return packCategorySlot;
+    }
+
+    public void setPackCategorySlot(int packCategorySlot) {
+        this.packCategorySlot = packCategorySlot;
     }
 
     public ViewType getReturnViewType() {
