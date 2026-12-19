@@ -548,7 +548,7 @@ public final class ShopConfigService {
         var yamlCategoryId = yaml.getString("category", categoryId);
         var displayName = yaml.getString("display-name", "");
         var icon = parseIcon(yaml.getString("icon",
-                ShopSubcategoryResolver.iconFor(relativePath(categoryId)).name()));
+                ShopLayoutResolver.iconFor(categoryId).name()));
         var enabled = yaml.getBoolean("enabled", true);
         var tradeMode = TradeMode.parse(yaml.getString("trade-mode"),
                 yaml.getBoolean("allow-buy", true) ? TradeMode.BOTH : TradeMode.SELL_ONLY);
@@ -706,7 +706,7 @@ public final class ShopConfigService {
     }
 
     private static int defaultSlotFor(String categoryId) {
-        return ShopSubcategoryResolver.slotOrder(relativePath(categoryId));
+        return ShopLayoutResolver.slotOrder(categoryId);
     }
 
     private void backfillMissingPrices(ItemCatalog catalog) {
@@ -1001,25 +1001,24 @@ public final class ShopConfigService {
             }
         }
 
-        int categoryCount = 0;
         int itemCount = 0;
         var locale = "zh_tw";
 
+        var byShopPath = new LinkedHashMap<String, List<CatalogEntry>>();
         for (var category : ItemCategory.values()) {
             var entries = catalog.getByCategory(category).stream()
                     .filter(this::includeInDefaultShop)
                     .toList();
             if (entries.isEmpty()) continue;
 
-            var bySubPath = new LinkedHashMap<String, List<CatalogEntry>>();
             for (var entry : entries) {
-                var subPath = ShopSubcategoryResolver.resolve(category, entry);
-                bySubPath.computeIfAbsent(subPath, k -> new ArrayList<>()).add(entry);
+                var shopPath = ShopLayoutResolver.resolveShopPath(category, entry);
+                byShopPath.computeIfAbsent(shopPath, k -> new ArrayList<>()).add(entry);
             }
-
-            categoryCount += writeDefaultCategoryTree(category, bySubPath, locale);
             itemCount += entries.size();
         }
+
+        int categoryCount = writeDefaultShopTree(byShopPath, locale);
 
         extractTemplateIfAbsent();
         load(catalog);
@@ -1038,55 +1037,40 @@ public final class ShopConfigService {
         };
     }
 
-    private int writeDefaultCategoryTree(ItemCategory topCategory,
-                                         Map<String, List<CatalogEntry>> bySubPath,
-                                         String localeCode) {
-        var topId = topCategory.getId();
-        var tradeMode = defaultTradeModeForCategory(topCategory);
-        boolean needsNesting = bySubPath.size() > 1
-                || bySubPath.keySet().stream().anyMatch(path -> path.contains("/"));
-
+    private int writeDefaultShopTree(Map<String, List<CatalogEntry>> byShopPath, String localeCode) {
         int nodes = 0;
-        if (!needsNesting && bySubPath.containsKey("all")) {
-            var file = getCategoryFile(topId);
-            file.getParentFile().mkdirs();
-            writeLeafCategoryFile(topId, null, topCategory.getIcon(), topCategory.ordinal(),
-                    bySubPath.get("all"), file, localeCode, topId, tradeMode);
-            return 1;
-        }
 
-        var rootFile = getCategoryFile(topId);
-        rootFile.getParentFile().mkdirs();
-        writeContainerCategoryFile(topId, null, topCategory.getIcon(), topCategory.ordinal(),
-                rootFile, localeCode, topId, tradeMode);
-        nodes++;
-
+        // 收集所有非葉節點（中繼容器與頂層容器）
         var containerPaths = new java.util.TreeSet<String>();
-        for (var path : bySubPath.keySet()) {
+        for (var path : byShopPath.keySet()) {
             var parts = path.split("/");
             for (int i = 1; i < parts.length; i++) {
-                containerPaths.add(String.join("/", java.util.Arrays.copyOfRange(parts, 0, i)));
+                var container = String.join("/", java.util.Arrays.copyOfRange(parts, 0, i));
+                if (!byShopPath.containsKey(container)) {
+                    containerPaths.add(container);
+                }
             }
         }
 
         for (var containerPath : containerPaths) {
-            var fullId = topId + "/" + containerPath;
-            var file = getCategoryFile(fullId);
+            var file = getCategoryFile(containerPath);
             file.getParentFile().mkdirs();
-            writeContainerCategoryFile(fullId, parentCategoryId(fullId),
-                    ShopSubcategoryResolver.iconFor(containerPath),
-                    ShopSubcategoryResolver.slotOrder(containerPath),
-                    file, localeCode, fullId, tradeMode);
+            var tradeMode = ShopLayoutResolver.defaultTradeModeForShopPath(containerPath);
+            writeContainerCategoryFile(containerPath, parentCategoryId(containerPath),
+                    ShopLayoutResolver.iconFor(containerPath),
+                    ShopLayoutResolver.slotOrder(containerPath),
+                    file, localeCode, containerPath, tradeMode);
             nodes++;
         }
 
-        for (var entry : bySubPath.entrySet()) {
-            var fullId = topId + "/" + entry.getKey();
+        for (var entry : byShopPath.entrySet()) {
+            var fullId = entry.getKey();
             var file = getCategoryFile(fullId);
             file.getParentFile().mkdirs();
+            var tradeMode = ShopLayoutResolver.defaultTradeModeForShopPath(fullId);
             writeLeafCategoryFile(fullId, parentCategoryId(fullId),
-                    ShopSubcategoryResolver.iconFor(entry.getKey()),
-                    ShopSubcategoryResolver.slotOrder(entry.getKey()),
+                    ShopLayoutResolver.iconFor(fullId),
+                    ShopLayoutResolver.slotOrder(fullId),
                     entry.getValue(), file, localeCode, fullId, tradeMode);
             nodes++;
         }
@@ -1148,6 +1132,13 @@ public final class ShopConfigService {
             var result = priceCalculator.calculateResult(entry);
             yaml.set(path + ".price", result.systemSellPrice());
             yaml.set(path + ".sell-ratio", result.sellRatio());
+            var itemMat = entry.getTemplate() != null ? entry.getTemplate().getType() : null;
+            var itemTradeMode = ShopLayoutResolver.defaultTradeModeForItem(entry.getCategory(), itemMat);
+            if (tradeMode == TradeMode.BOTH && itemTradeMode != TradeMode.BOTH) {
+                yaml.set(path + ".trade-mode", itemTradeMode.name());
+            } else if (tradeMode != TradeMode.BOTH) {
+                yaml.set(path + ".trade-mode", tradeMode.name());
+            }
         }
 
         saveYaml(file, yaml);

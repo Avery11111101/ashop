@@ -42,6 +42,11 @@ val verifyCategories = tasks.register<JavaExec>("verifyCategories") {
     mainClass.set("com.avery.shop.catalog.CategoryVerification")
 }
 
+val testShopLayout = tasks.register<JavaExec>("testShopLayout") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.avery.shop.shop.ShopLayoutResolverTest")
+}
+
 val testMigration = tasks.register<JavaExec>("testMigration") {
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("com.avery.shop.config.ConfigMigrationTest")
@@ -73,7 +78,7 @@ val testIntegrationAndSettings = tasks.register<JavaExec>("testIntegrationAndSet
 }
 
 tasks.check {
-    dependsOn(verifyCategories, testMigration, testUpdate, testPriceModel, testStorageAndReport, testDynamicPricing, testIntegrationAndSettings)
+    dependsOn(verifyCategories, testShopLayout, testMigration, testUpdate, testPriceModel, testStorageAndReport, testDynamicPricing, testIntegrationAndSettings)
 }
 
 java {

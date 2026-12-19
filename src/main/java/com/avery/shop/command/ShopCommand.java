@@ -218,12 +218,7 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
                                     com.avery.shop.catalog.ItemMatcher.fingerprint(hand),
                                     hand, cat, hand.getType().name().toLowerCase(java.util.Locale.ROOT), null);
                         }
-                        var subPath = com.avery.shop.shop.ShopSubcategoryResolver.resolve(cat, matchedEntry);
-                        if (subPath != null && !subPath.equals("all") && !subPath.isBlank()) {
-                            categoryId = cat.getId() + "/" + subPath;
-                        } else {
-                            categoryId = cat.getId();
-                        }
+                        categoryId = com.avery.shop.shop.ShopLayoutResolver.resolveShopPath(cat, matchedEntry);
                     } else {
                         categoryId = "minerals";
                     }
