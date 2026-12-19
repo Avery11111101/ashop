@@ -58,7 +58,7 @@ Use `/shop price` to check **system sell and buyback prices** (with trends).
 
 ## Installation
 
-1. Place `ashop-1.10.0.jar` in the `plugins/` folder
+1. Place `ashop-1.11.1.jar` in the `plugins/` folder
 2. Install [Vault](https://www.spigotmc.org/resources/vault.34315/) and an economy plugin (e.g. EssentialsX)
 3. Restart the server
 
@@ -87,16 +87,74 @@ Market stats: `plugins/ashop/market-data.yml`
 
 ---
 
+## Data & Project Structure
+
+### Server Runtime Data (`plugins/ashop/`)
+
+```text
+plugins/ashop/
+├── config.yml                  # Main config (dynamic pricing, labor economy, Discord, updater, integrations)
+├── config.backup-v<ver>.yml    # Automatic backup created on config migration
+├── market-data.yml             # Dynamic pricing stats (effective & total buys/sells)
+├── transactions.yml            # Sales report transaction records (debounced batch flush)
+├── listings.yml                # Player listing data (when player listings are enabled)
+├── player-locales.yml          # Per-player language preferences
+├── player-settings.yml         # Per-player settings (e.g., buy confirmation preference)
+├── locales/                    # Locale files & official translation cache
+│   ├── zh_tw.properties
+│   ├── en_us.properties
+│   ├── _template.properties
+│   ├── cache_zh_tw.json
+│   └── README.txt
+└── shop/                       # Nested shop categories & items (freely editable)
+    ├── _template/
+    │   └── items.yml
+    ├── README.txt
+    └── <category>/             # Supports nested subcategories (e.g., blocks/building/wood/items.yml)
+        └── items.yml
+```
+
+### Source Code Layout (`src/`)
+
+```text
+src/
+├── main/
+│   ├── java/com/avery/shop/
+│   │   ├── ShopPlugin.java     # Plugin entry point & service lifecycle
+│   │   ├── catalog/            # Vanilla catalog, NBT matching, survival filter & price model
+│   │   ├── command/            # /ashop (/shop) & /lang commands and tab completion
+│   │   ├── config/             # config.yml migration & backup
+│   │   ├── discord/            # JDA / DiscordSRV shop panels, listeners & report scheduler
+│   │   ├── economy/            # Vault economy integration
+│   │   ├── gui/                # In-game GUIs (shop, search, sell chest, confirm, admin)
+│   │   ├── integration/        # Optional plugin bridges (e.g., acheckin)
+│   │   ├── locale/             # Multi-language loader & official language cache
+│   │   ├── pricing/            # Dynamic pricing, marginal batch pricing & auto-reversion
+│   │   ├── report/             # Daily/weekly/monthly reports & debounced persistence
+│   │   ├── shop/               # Core shop logic, category tree, trade modes & async save
+│   │   ├── update/             # GitHub Releases updater & admin join notifications
+│   │   └── util/               # Atomic file writes, Bedrock check, inventory space & webhooks
+│   └── resources/
+│       ├── config.yml
+│       ├── plugin.yml
+│       ├── locales/
+│       └── shop/_template/
+└── test/
+    └── java/com/avery/shop/    # Verification tests for catalog, migration, pricing, storage, updater & integration
+```
+
+---
+
 ## Build
 
 ```bash
 gradle build
 ```
 
-Requires **Java 21+**.
+Requires **Java 25+**.
 
 ---
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md).
+Changelog is maintained separately in [CHANGELOG.md](CHANGELOG.md).

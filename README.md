@@ -104,7 +104,7 @@ ashop 預設提供完善的原版全物品分類體系。為了維持伺服器�
 
 ## 安裝
 
-1. 將 `ashop-1.10.0.jar` 放入 `plugins/` 資料夾
+1. 將 `ashop-1.11.1.jar` 放入 `plugins/` 資料夾
 2. 安裝 [Vault](https://www.spigotmc.org/resources/vault.34315/) 及經濟插件（如 EssentialsX）
 3. 重啟伺服器
 
@@ -186,6 +186,66 @@ integration:
 
 ---
 
+## 資料架構
+
+### 伺服器執行期資料（`plugins/ashop/`）
+
+```text
+plugins/ashop/
+├── config.yml                  # 主設定檔（動態定價、工時經濟、Discord、自動更新、跨插件整合）
+├── config.backup-v<版>.yml     # 設定檔升級時自動建立的備份
+├── market-data.yml             # 動態定價市場統計（有效與總計買賣次數）
+├── transactions.yml            # 營運報表交易明細紀錄（防抖批次寫入）
+├── listings.yml                # 玩家上架資料（非純系統商店模式使用）
+├── player-locales.yml          # 玩家個人介面語系偏好
+├── player-settings.yml         # 玩家個人設定（例如購買前確認三態偏好）
+├── locales/                    # 語系檔與翻譯快取
+│   ├── zh_tw.properties        # 繁體中文
+│   ├── en_us.properties        # 英文
+│   ├── _template.properties    # 自訂語系範本
+│   ├── cache_zh_tw.json        # 官方繁中語言包快取（非同步更新）
+│   └── README.txt              # 語系檔說明
+└── shop/                       # 巢狀商店分類與商品設定（可自由增刪）
+    ├── _template/
+    │   └── items.yml           # 分類設定範本
+    ├── README.txt              # 商店分類結構說明
+    └── <分類>/                 # 支援多層子分類，例如 blocks/building/wood/items.yml
+        └── items.yml           # 該分類的啟用狀態、trade-mode、商品價格與自訂 NBT
+```
+
+> 註：檔案寫入皆透過原子化覆寫機制（`.tmp` 暫存替換），降低當機造成資料損毀的風險。
+
+### 專案原始碼結構（`src/`）
+
+```text
+src/
+├── main/
+│   ├── java/com/avery/shop/
+│   │   ├── ShopPlugin.java     # 插件入口與各服務生命週期管理
+│   │   ├── catalog/            # 原版全物品目錄、變體展開、NBT 比對、生存過濾與定價模型
+│   │   ├── command/            # /ashop (/shop) 與 /lang 指令及 Tab 補全
+│   │   ├── config/             # config.yml 版本檢測與無縫遷移備份
+│   │   ├── discord/            # JDA / DiscordSRV 線上商店面板、互動監聽與報表排程
+│   │   ├── economy/            # Vault 經濟介面整合
+│   │   ├── gui/                # 遊戲內 GUI（主選單、分類、搜尋、收購箱、購買確認、管理員面板）
+│   │   ├── integration/        # acheckin 等跨插件反射軟依賴橋接
+│   │   ├── locale/             # 多語系載入、玩家偏好與官方語言包快取
+│   │   ├── pricing/            # 動態定價、邊際累進計價、防套利與自動回歸排程
+│   │   ├── report/             # 每日/每週/每月營運報表統計與防抖持久化
+│   │   ├── shop/               # 商店核心邏輯、分類樹載入、交易模式、玩家設定與非同步存檔
+│   │   ├── update/             # GitHub Releases 自動更新檢查、下載與通知
+│   │   └── util/               # 原子寫檔、基岩版偵測、背包空間計算、Discord Webhook
+│   └── resources/
+│       ├── config.yml          # 預設設定檔
+│       ├── plugin.yml          # 插件描述與指令/權限宣告
+│       ├── locales/            # 內建繁中、英文與語系範本
+│       └── shop/_template/     # 內建分類範本
+└── test/
+    └── java/com/avery/shop/    # 分類驗證、設定遷移、定價模型、動態定價、存檔報表、更新與整合測試
+```
+
+---
+
 ## 編譯
 
 ```bash
@@ -198,4 +258,4 @@ gradle build
 
 ## 更新日誌
 
-詳見 [CHANGELOG.md](CHANGELOG.md)。
+更新日誌已獨立維護於 [CHANGELOG.md](CHANGELOG.md)。
