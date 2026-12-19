@@ -155,6 +155,68 @@ Requires **Java 25+**.
 
 ---
 
+## Contributing: Item Classification & Pull Requests
+
+Contributions to improve the **default vanilla item classification** are very welcome!
+
+> If you only want to customize categories for **your own server**, no code changes are needed — simply edit `plugins/ashop/shop/<category>/items.yml`.
+
+### 1. Files to Edit
+
+| File Path | Purpose |
+|:---|:---|
+| `src/main/java/com/avery/shop/catalog/ItemCategory.java` | Defines the 17 top-level categories and icons |
+| `src/main/java/com/avery/shop/catalog/ItemCatalog.java` | Top-level categorization rules (`categorize`, `isMineral`, `isLog`, `isPureStone`, `isRawMeat`, etc.) |
+| `src/main/java/com/avery/shop/shop/ShopSubcategoryResolver.java` | Subcategory paths (e.g., `blocks/building/wood`), icons (`iconFor`), and ordering (`slotOrder`) |
+| `src/main/java/com/avery/shop/catalog/SurvivalObtainability.java` | Survival obtainability filter (excludes command blocks, test blocks, spawn eggs, etc.) |
+| `src/main/resources/locales/zh_tw.properties`, `en_us.properties` | Display names when adding or renaming subcategories |
+| `src/test/java/com/avery/shop/catalog/CategoryVerification.java` | Classification assertion tests (please add/update cases for your changes) |
+
+### 2. Classification Guidelines
+
+- **Keep economy balance safe**: Only the 5 base resource categories (`minerals`, `logs`, `stones`, `crops`, `raw_meat`) default to `BOTH` (buy & sell). The other 12 default to `BUY_ONLY`. Avoid moving crafted or processed items into base resource categories.
+- **Watch matching order**: `ItemCatalog.java` evaluates rules top-to-bottom; double-check substring overlaps (e.g., `CRAFTING_TABLE` contains `RAFT`, `STONE_BRICKS` contains `STONE`).
+- **Keep subcategory paths consistent**: Use lowercase paths separated by `/` (e.g., `blocks/functional`, `misc/brewing`) and update `iconFor()` / `slotOrder()`.
+
+### 3. Verify Locally
+
+Requires **Java 25+**:
+
+```bash
+# macOS / Linux
+./gradlew check
+
+# Windows (PowerShell)
+.\gradlew.bat check
+
+# Or system Gradle
+gradle check
+```
+
+### 4. How to Open a Pull Request
+
+1. **Fork** [Avery11111101/ashop](https://github.com/Avery11111101/ashop).
+2. **Clone & create a branch**:
+   ```bash
+   git clone https://github.com/<your-username>/ashop.git
+   cd ashop
+   git checkout -b fix/item-categories
+   ```
+3. **Edit classification rules** and add assertions in `CategoryVerification.java`.
+4. **Run checks**: `./gradlew check` (must pass).
+5. **Commit & push**:
+   ```bash
+   git add .
+   git commit -m "Adjust default item categorization"
+   git push origin fix/item-categories
+   ```
+6. **Open a PR** targeting `main` and include:
+   - List of changed items (`ITEM_ID: old category → new category`)
+   - Brief rationale for each change
+   - Confirmation/output showing `./gradlew check` passed
+
+---
+
 ## Changelog
 
 Changelog is maintained separately in [CHANGELOG.md](CHANGELOG.md).

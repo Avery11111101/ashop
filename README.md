@@ -256,6 +256,79 @@ gradle build
 
 ---
 
+## 參與貢獻：協助物品分類與發送 PR
+
+歡迎協助改善 ashop 的**預設全物品分類**！如果你想幫忙調整物品歸類或子分類結構，請參考以下指引：
+
+> 若只是想調整**自己伺服器**的商店分類，無需修改原始碼或發 PR，直接編輯 `plugins/ashop/shop/<分類>/items.yml` 即可。
+
+### 1. 需要修改哪些檔案？
+
+| 檔案路徑 | 用途 |
+|:---|:---|
+| `src/main/java/com/avery/shop/catalog/ItemCategory.java` | 定義 17 個頂層分類列舉與圖示 |
+| `src/main/java/com/avery/shop/catalog/ItemCatalog.java` | 頂層分類判定邏輯（`categorize`、`isMineral`、`isLog`、`isPureStone`、`isRawMeat` 等） |
+| `src/main/java/com/avery/shop/shop/ShopSubcategoryResolver.java` | 子分類路徑對應（如 `blocks/building/wood`）、圖示 `iconFor()` 與排序 `slotOrder()` |
+| `src/main/java/com/avery/shop/catalog/SurvivalObtainability.java` | 生存可取得過濾器（排除指令方塊、測試方塊、生怪蛋等） |
+| `src/main/resources/locales/zh_tw.properties`、`en_us.properties` | 若新增或重新命名子分類，同步補上對應的顯示名稱 |
+| `src/test/java/com/avery/shop/catalog/CategoryVerification.java` | 分類斷言測試（請為你的調整補上或更新測試案例） |
+
+> **補充**：若調整涉及特殊物品的價格計算（例如竹筏、工具、載具），可一併檢查 `src/main/java/com/avery/shop/catalog/SurvivalPriceModel.java`。
+
+### 2. 分類原則（必讀）
+
+- **保護伺服器經濟平衡**：5 大基礎資源（`minerals`、`logs`、`stones`、`crops`、`raw_meat`）預設為 `BOTH`（可買可賣），其餘 12 類預設為 `BUY_ONLY`（只賣不收）。**請勿將加工品或合成方塊放進 5 大基礎資源**（例如 `IRON_INGOT`、`RAW_IRON_BLOCK`、`STONE_BRICKS`、`OAK_PLANKS`），以免破壞經濟。
+- **留意條件比對順序**：`ItemCatalog.java` 的 `categorize()` 由上往下依序判斷，請確認不會誤判關鍵字重疊的物品（如 `CRAFTING_TABLE` 含 `RAFT`、`STONE_BRICKS` 含 `STONE` 等）。
+- **保持子分類命名一致**：子分類路徑請使用小寫英文與斜線（如 `blocks/functional`、`misc/brewing`），並同步更新 `iconFor()` 與 `slotOrder()`。
+
+### 3. 本地測試與驗證
+
+修改完成後，請先在本地執行測試（需要 **Java 25+**）：
+
+```bash
+# macOS / Linux
+./gradlew check
+
+# Windows (PowerShell)
+.\gradlew.bat check
+
+# 若本機已安裝系統 Gradle
+gradle check
+```
+
+`check` 會自動執行 `verifyCategories`（`CategoryVerification`）等測試，確認所有分類與 `TradeMode` 驗證皆通過。若要確認可完整打包：
+
+```bash
+./gradlew build
+```
+
+### 4. 如何發送 Pull Request（PR）
+
+1. **Fork 專案**：前往 [Avery11111101/ashop](https://github.com/Avery11111101/ashop) 點擊右上角 **Fork**。
+2. **Clone 到本地並建立分支**：
+   ```bash
+   git clone https://github.com/<你的帳號>/ashop.git
+   cd ashop
+   git checkout -b fix/item-categories
+   ```
+3. **修改分類並補齊測試**：依上述檔案修改分類規則與 `CategoryVerification.java`。
+4. **執行驗證**：執行 `./gradlew check` 確保全數通過。
+5. **提交並推送到你的 Fork**：
+   ```bash
+   git add .
+   git commit -m "修正部分原版物品預設分類歸屬"
+   git push origin fix/item-categories
+   ```
+6. **發起 PR**：回到 GitHub 上的 `Avery11111101/ashop`，點擊 **Compare & pull request**，目標分支選擇 `main`。
+7. **PR 說明建議包含**：
+   - **調整的物品清單**：格式建議為 `物品 ID：原分類 → 新分類`（例如 `CRAFTING_TABLE：transport → blocks/functional`）
+   - **調整原因**：簡述為何更適合放在新分類
+   - **測試結果**：附上 `./gradlew check` 通過的結果（截圖或輸出摘要）
+
+> 提示：一次 PR 建議專注於一組相關的分類調整，方便維護者快速審查與合併。
+
+---
+
 ## 更新日誌
 
 更新日誌已獨立維護於 [CHANGELOG.md](CHANGELOG.md)。
