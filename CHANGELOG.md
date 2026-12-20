@@ -3,6 +3,16 @@
 All notable changes to ashop are documented here.  
 ashop 的所有重要變更皆記錄於此。
 
+## [1.12.1] - 2026-12-20
+
+### Fixed / 問題修復
+- **Ignored Data Components Matching Fix (修正忽略 Data Components 比對與收購問題)**:
+  - Fixed `ItemMatcher.normalizeBase()` to normalize stack amount to `1` before stripping ignored data components, and to rebuild a clean prototype `ItemStack(type, 1)` when no non-ignored overridden components remain.
+  - Resolves an issue where items with only overridden `minecraft:max_stack_size` (e.g., customized stack limit in `config.yml`) were still rejected in the sell chest.
+  **修正忽略 Data Components 比對與收購問題**：
+  - 調整 `ItemMatcher.normalizeBase()` 先將數量設為 `1` 再移除忽略的 Data Components，並在無其他非忽略覆寫組件時重建原版乾淨 `ItemStack(type, 1)`。
+  - 解決設定 `ignored-data-components: ["minecraft:max_stack_size"]` 後，僅調整過堆疊上限的物品放入收購箱仍被拒收的問題。
+
 ## [1.11.0] - 2026-12-13
 
 ### Compatibility & CI/CD / 版本相容性與自動化發布

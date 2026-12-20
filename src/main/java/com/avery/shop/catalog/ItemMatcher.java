@@ -46,12 +46,14 @@ public final class ItemMatcher {
         if (stack == null || stack.getType().isAir()) {
             return stack;
         }
-        var copy = DataComponentFilter.stripIgnored(stack);
-        if (copy == stack && stack.getAmount() != 1) {
-            copy = stack.clone();
-        }
+        var copy = stack.clone();
         if (copy.getAmount() != 1) {
             copy.setAmount(1);
+        }
+        copy = DataComponentFilter.stripIgnored(copy);
+        var ignored = DataComponentFilter.getIgnoredTypes();
+        if (!ignored.isEmpty() && !DataComponentFilter.hasExtraOverriddenData(copy, ignored)) {
+            return new ItemStack(copy.getType(), 1);
         }
         return copy;
     }
