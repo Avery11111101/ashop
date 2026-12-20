@@ -230,44 +230,55 @@ jobs:
             echo "未設定 MODRINTH_TOKEN 或 MODRINTH_PROJECT_ID，略過 Modrinth 自動發布。"
             exit 0
           fi
-          # 優先選用主要目標版本 26.3 產物上傳至 Modrinth（標記全支援版本）
-          JAR_FILE=$(find dist -maxdepth 1 -type f -name '*-mc26.3.jar' | head -n 1)
-          if [[ -z "$JAR_FILE" ]]; then
-            JAR_FILE=$(find dist -maxdepth 1 -type f -name '*.jar' | head -n 1)
-          fi
-          if [[ -z "$JAR_FILE" ]]; then
-            echo "找不到可供上傳的 JAR 檔案。"
-            exit 1
-          fi
-          PAYLOAD=$(python3 - <<'PY'
+          # 依 MC 版本分別建立各自的 Modrinth Version，精準綁定對應 JAR 與 game_versions
+          MC_VERSIONS=("26.1" "26.2" "26.3" "26.4" "26.4.1")
+          FAILED=0
+          for MC_VER in "${MC_VERSIONS[@]}"; do
+            JAR_FILE=$(find dist -maxdepth 1 -type f -name "*-mc${MC_VER}.jar" | head -n 1)
+            if [[ -z "$JAR_FILE" ]]; then
+              echo "找不到 MC ${MC_VER} 對應的 JAR 檔案，跳過並標記失敗。"
+              FAILED=1
+              continue
+            fi
+            PAYLOAD=$(MC_VER="$MC_VER" python3 - <<'PY'
           import json, os, pathlib
+          mc_ver = os.environ["MC_VER"]
           changelog = pathlib.Path("release_notes.md").read_text(encoding="utf-8") if pathlib.Path("release_notes.md").exists() else ""
           is_pre = os.environ.get("IS_PRERELEASE", "true").lower() == "true"
+          primary_versions = {"26.3", "26.4"}
           data = {
-              "name": os.environ["RELEASE_NAME"],
-              "version_number": os.environ["VERSION_NUMBER"],
+              "name": f'{os.environ["RELEASE_NAME"]} (MC {mc_ver})',
+              "version_number": f'{os.environ["VERSION_NUMBER"]}-mc{mc_ver}',
               "changelog": changelog,
               "dependencies": [],
-              "game_versions": ["26.1", "26.2", "26.3", "26.4", "26.4.1"],
+              "game_versions": [mc_ver],
               "version_type": "beta" if is_pre else "release",
               "loaders": ["paper"],
-              "featured": not is_pre,
+              "featured": (not is_pre) and (mc_ver in primary_versions),
               "project_id": os.environ["MODRINTH_PROJECT_ID"],
               "file_parts": ["file"],
           }
           print(json.dumps(data))
           PY
-          )
-          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "https://api.modrinth.com/v2/version" \
-            -H "Authorization: ${MODRINTH_TOKEN}" \
-            -H "User-Agent: ${GITHUB_REPOSITORY}" \
-            -F "data=${PAYLOAD}" \
-            -F "file=@${JAR_FILE}")
-          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-          BODY=$(echo "$RESPONSE" | sed '$d')
-          echo "Modrinth API 回應狀態碼：${HTTP_CODE}"
-          if [[ "$HTTP_CODE" -lt 200 || "$HTTP_CODE" -ge 300 ]]; then
-            echo "Modrinth 發布失敗：${BODY}"
+            )
+            echo "正在上傳 MC ${MC_VER}：${JAR_FILE}"
+            RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "https://api.modrinth.com/v2/version" \
+              -H "Authorization: ${MODRINTH_TOKEN}" \
+              -H "User-Agent: ${GITHUB_REPOSITORY}" \
+              -F "data=${PAYLOAD}" \
+              -F "file=@${JAR_FILE}")
+            HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+            BODY=$(echo "$RESPONSE" | sed '$d')
+            echo "Modrinth API 回應狀態碼（MC ${MC_VER}）：${HTTP_CODE}"
+            if [[ "$HTTP_CODE" -lt 200 || "$HTTP_CODE" -ge 300 ]]; then
+              echo "Modrinth 發布失敗（MC ${MC_VER}）：${BODY}"
+              FAILED=1
+            else
+              echo "已成功發布 MC ${MC_VER} 至 Modrinth！"
+            fi
+          done
+          if [[ "$FAILED" -ne 0 ]]; then
+            echo "部分或全部 MC 版本發布至 Modrinth 失敗。"
             exit 1
           fi
-          echo "已成功發布至 Modrinth！"
+          echo "所有 MC 版本已成功發布至 Modrinth！"
