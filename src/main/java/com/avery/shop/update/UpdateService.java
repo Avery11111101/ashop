@@ -39,7 +39,10 @@ public final class UpdateService {
             String assetName,
             long assetSize,
             boolean isPrerelease,
-            String publishedAt
+            String publishedAt,
+            List<ReleaseAssetSelector.ReleaseAsset> jarAssets,
+            String matchedMcVersion,
+            ReleaseAssetSelector.MatchType matchType
     ) {}
 
     public record UpdateCatalog(
@@ -73,6 +76,23 @@ public final class UpdateService {
         boolean hasBeta = cachedCatalog.latestBeta() != null
                 && isNewerVersion(current, cachedCatalog.latestBeta().tagName());
         return hasOfficial || hasBeta;
+    }
+
+    public String getServerMcVersion() {
+        try {
+            String mcVer = Bukkit.getMinecraftVersion();
+            String normalized = ReleaseAssetSelector.normalizeServerMcVersion(mcVer);
+            if (!normalized.isBlank()) {
+                return normalized;
+            }
+        } catch (Throwable ignored) {
+            // 若環境不支援 getMinecraftVersion() 則退回解析 getVersion()
+        }
+        try {
+            return ReleaseAssetSelector.normalizeServerMcVersion(Bukkit.getVersion());
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     public UpdateCatalog getCachedCatalog() {
@@ -173,6 +193,7 @@ public final class UpdateService {
                 ReleaseInfo firstOfficial = null;
                 ReleaseInfo firstBeta = null;
                 ReleaseInfo currentMatch = null;
+                String serverMcVersion = getServerMcVersion();
 
                 String currentVer = plugin.getDescription().getVersion().trim().toLowerCase();
                 String cleanCurrent = currentVer.startsWith("v") ? currentVer.substring(1) : currentVer;
@@ -192,9 +213,7 @@ public final class UpdateService {
                     String publishedAt = obj.has("published_at") && !obj.get("published_at").isJsonNull()
                             ? obj.get("published_at").getAsString() : "";
 
-                    String downloadUrl = null;
-                    String assetName = null;
-                    long assetSize = 0;
+                    List<ReleaseAssetSelector.ReleaseAsset> jarAssets = new ArrayList<>();
 
                     if (obj.has("assets") && obj.get("assets").isJsonArray()) {
                         for (JsonElement a : obj.getAsJsonArray("assets")) {
@@ -202,16 +221,36 @@ public final class UpdateService {
                                 var assetObj = a.getAsJsonObject();
                                 String aname = assetObj.get("name").getAsString();
                                 if (aname.toLowerCase().endsWith(".jar")) {
-                                    downloadUrl = assetObj.get("browser_download_url").getAsString();
-                                    assetName = aname;
-                                    assetSize = assetObj.get("size").getAsLong();
-                                    break;
+                                    String dlUrl = assetObj.get("browser_download_url").getAsString();
+                                    long size = assetObj.get("size").getAsLong();
+                                    String mcVer = ReleaseAssetSelector.extractMcVersion(aname);
+                                    jarAssets.add(new ReleaseAssetSelector.ReleaseAsset(aname, dlUrl, size, mcVer));
                                 }
                             }
                         }
                     }
 
-                    var release = new ReleaseInfo(tagName, name, body, htmlUrl, downloadUrl, assetName, assetSize, prerelease, publishedAt);
+                    var selection = ReleaseAssetSelector.selectBestAsset(jarAssets, serverMcVersion);
+                    String downloadUrl = selection != null ? selection.asset().downloadUrl() : null;
+                    String assetName = selection != null ? selection.asset().name() : null;
+                    long assetSize = selection != null ? selection.asset().size() : 0;
+                    String matchedMcVersion = selection != null ? selection.asset().mcVersion() : null;
+                    ReleaseAssetSelector.MatchType matchType = selection != null ? selection.matchType() : null;
+
+                    var release = new ReleaseInfo(
+                            tagName,
+                            name,
+                            body,
+                            htmlUrl,
+                            downloadUrl,
+                            assetName,
+                            assetSize,
+                            prerelease,
+                            publishedAt,
+                            Collections.unmodifiableList(jarAssets),
+                            matchedMcVersion,
+                            matchType
+                    );
                     list.add(release);
 
                     if (!prerelease && firstOfficial == null) {
@@ -269,8 +308,10 @@ public final class UpdateService {
             boolean betaNewer = catalog.latestBeta() != null && isNewerVersion(current, catalog.latestBeta().tagName());
 
             if (feedbackSender != null) {
+                String serverMc = getServerMcVersion();
                 feedbackSender.sendMessage("§6§l=================[ ashop 雙軌更新檢測 ]=================");
-                feedbackSender.sendMessage("§7目前外掛版本: §f" + current);
+                feedbackSender.sendMessage("§7目前外掛版本: §f" + current
+                        + (serverMc.isBlank() ? "" : " §8| §7伺服器 MC 版本: §f" + serverMc));
                 feedbackSender.sendMessage("");
 
                 // 1. 最新正式發布版
@@ -278,9 +319,13 @@ public final class UpdateService {
                     var off = catalog.latestOfficial();
                     if (officialNewer) {
                         feedbackSender.sendMessage("§a§l🌟 [最新正式穩定版] §a" + off.tagName() + " §7- §f" + off.name());
+                        if (off.assetName() != null) {
+                            String matchLabel = off.matchType() != null ? " §8[" + off.matchType().displayName() + "]" : "";
+                            feedbackSender.sendMessage("  §7匹配檔案: §f" + off.assetName() + matchLabel);
+                        }
                         feedbackSender.sendMessage("  §7連結: §b" + off.htmlUrl());
                         showMarkdownSummary(feedbackSender, off.body(), 3);
-                        feedbackSender.sendMessage("  §e👉 下載正式版: §f/shop update download release");
+                        feedbackSender.sendMessage("  §e👉 下載正式版: §f/ashop update install release");
                     } else {
                         feedbackSender.sendMessage("§7🌟 [最新正式穩定版] " + off.tagName() + " §a(目前已是最新正式版)");
                     }
@@ -294,9 +339,13 @@ public final class UpdateService {
                     var beta = catalog.latestBeta();
                     if (betaNewer) {
                         feedbackSender.sendMessage("§b§l🧪 [最新搶先測試版] §b" + beta.tagName() + " §7- §f" + beta.name());
+                        if (beta.assetName() != null) {
+                            String matchLabel = beta.matchType() != null ? " §8[" + beta.matchType().displayName() + "]" : "";
+                            feedbackSender.sendMessage("  §7匹配檔案: §f" + beta.assetName() + matchLabel);
+                        }
                         feedbackSender.sendMessage("  §7連結: §b" + beta.htmlUrl());
                         showMarkdownSummary(feedbackSender, beta.body(), 3);
-                        feedbackSender.sendMessage("  §e👉 下載測試版: §f/shop update download beta");
+                        feedbackSender.sendMessage("  §e👉 下載測試版: §f/ashop update install beta");
                     } else {
                         feedbackSender.sendMessage("§7🧪 [最新搶先測試版] " + beta.tagName() + " §8(目前版本已高於或等於此測試版)");
                     }
@@ -373,6 +422,16 @@ public final class UpdateService {
      * @param channelChoice "release", "beta" 或 null (依 config 預設)
      */
     public void downloadUpdate(String channelChoice, CommandSender feedbackSender, Consumer<Boolean> onComplete) {
+        downloadUpdate(channelChoice, null, feedbackSender, onComplete);
+    }
+
+    /**
+     * 下載指定版本與目標 Minecraft 版本的 JAR 並安全取代外掛檔案
+     *
+     * @param channelChoice "release", "beta" 或 null (依 config 預設)
+     * @param mcVersionOverride 手動指定 Minecraft 版本（如 "26.3"），null 代表自動偵測伺服器版本
+     */
+    public void downloadUpdate(String channelChoice, String mcVersionOverride, CommandSender feedbackSender, Consumer<Boolean> onComplete) {
         fetchReleases(false, catalog -> {
             if (catalog == null) {
                 if (feedbackSender != null) {
@@ -383,13 +442,28 @@ public final class UpdateService {
             }
 
             ReleaseInfo target = selectTargetRelease(catalog, channelChoice);
-            if (target == null || target.downloadUrl() == null) {
+            if (target == null) {
+                if (feedbackSender != null) {
+                    feedbackSender.sendMessage("§c[ashop] 找不到符合指定條件的發布版本。");
+                }
+                if (onComplete != null) onComplete.accept(false);
+                return;
+            }
+
+            String targetMcVersion = (mcVersionOverride != null && !mcVersionOverride.isBlank())
+                    ? ReleaseAssetSelector.normalizeServerMcVersion(mcVersionOverride)
+                    : getServerMcVersion();
+            ReleaseAssetSelector.SelectionResult selection = ReleaseAssetSelector.selectBestAsset(target.jarAssets(), targetMcVersion);
+            if (selection == null || selection.asset().downloadUrl() == null) {
                 if (feedbackSender != null) {
                     feedbackSender.sendMessage("§c[ashop] 找不到符合指定條件且包含 .jar 資產的發布版本。");
                 }
                 if (onComplete != null) onComplete.accept(false);
                 return;
             }
+
+            ReleaseAssetSelector.ReleaseAsset selectedAsset = selection.asset();
+            ReleaseAssetSelector.MatchType matchType = selection.matchType();
 
             if (isDownloading.getAndSet(true)) {
                 if (feedbackSender != null) {
@@ -402,16 +476,34 @@ public final class UpdateService {
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 try {
                     String channelName = target.isPrerelease() ? "搶先測試版 🧪" : "正式穩定版 🌟";
+                    String targetInfo = targetMcVersion.isBlank() ? "" : " | 目標 MC: " + targetMcVersion;
+                    String startMsg = "§e[ashop] 開始下載 " + channelName + " (" + target.tagName() + targetInfo + ")\n"
+                            + "§7[ashop] 選用檔案: §f" + selectedAsset.name() + " §8[" + matchType.displayName() + "]";
                     if (feedbackSender != null) {
-                        feedbackSender.sendMessage("§e[ashop] 開始下載 " + channelName + " (" + target.tagName() + ")...");
+                        feedbackSender.sendMessage(startMsg);
                     } else {
-                        plugin.getLogger().info("開始下載 " + channelName + " (" + target.tagName() + ")...");
+                        plugin.getLogger().info("開始下載 " + channelName + " (" + target.tagName() + targetInfo + ")，選用檔案: "
+                                + selectedAsset.name() + " [" + matchType.displayName() + "]");
+                    }
+
+                    if (matchType != ReleaseAssetSelector.MatchType.EXACT) {
+                        List<String> available = ReleaseAssetSelector.listAvailableMcVersions(target.jarAssets());
+                        String availText = available.isEmpty() ? "無版本標記" : String.join(", ", available);
+                        String warnMsg = "§e[ashop] 提醒：未找到完全符合 MC " + targetMcVersion
+                                + " 的檔案，已採用 [" + matchType.displayName() + "] " + selectedAsset.name()
+                                + "（此版本提供: " + availText + "）";
+                        if (feedbackSender != null) {
+                            feedbackSender.sendMessage(warnMsg);
+                        }
+                        plugin.getLogger().warning("未找到完全符合 MC " + targetMcVersion
+                                + " 的檔案，已採用 [" + matchType.displayName() + "] " + selectedAsset.name()
+                                + "（此版本提供: " + availText + "）");
                     }
 
                     File pluginsFolder = plugin.getDataFolder().getParentFile();
                     File currentJar = plugin.getPluginFile();
                     String currentJarName = currentJar.getName();
-                    String targetJarName = target.assetName() != null ? target.assetName() : currentJarName;
+                    String targetJarName = selectedAsset.name() != null ? selectedAsset.name() : currentJarName;
 
                     // 安全檢驗：強制檔名過濾與路徑穿越防護 (FINDING-02)
                     String safeJarName = new File(targetJarName).getName();
@@ -430,7 +522,7 @@ public final class UpdateService {
                     }
 
                     // 1. 串流下載至臨時檔案
-                    var url = URI.create(target.downloadUrl()).toURL();
+                    var url = URI.create(selectedAsset.downloadUrl()).toURL();
                     var conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("GET");
                     conn.setRequestProperty("User-Agent", "ashop-Plugin-Updater/" + plugin.getDescription().getVersion());

@@ -66,7 +66,7 @@ dynamic-pricing:
 - **Discord 每日/每週/每月營運報表** — 斜線指令 `/report` 查詢，Bot 頻道附帶永久按鈕與下拉選單（切換熱門商品 Top 10、活躍玩家榜與系統明細），支援定期自動推播與 Webhook
 - **跨插件禮包商店連動 (`acheckin`)** — 若伺服器同時安裝 `acheckin`，商店主面板自動顯示「禮包商店」入口卡片，點擊可直接開啟每日簽到／隨機禮包商店並支援一鍵返回（管理員可 `Shift + 右鍵` 隱藏或於設定恢復）
 - **購買前確認與個人偏好設定** — 支援全域預設 `gui.confirm-before-buy` 與玩家個人三態偏好（跟隨全域 / 手動開啟 / 手動關閉）；可透過 GUI 角落設定按鈕、確認視窗快捷關閉或 `/shop confirm [on|off|toggle|reset]` 隨時切換
-- **GitHub Releases 自動更新與設定檔無縫銜接** — 支援遊戲內指令 `/shop update` 非同步檢查與下載最新發布版本；支援伺服器開機自動檢查/下載（預設關閉，可於設定檔自訂開啟）；外掛升級時自動無痛銜接保留所有自訂設定並補全新項目與中文註解（附帶自動備份）
+- **GitHub Releases 自動更新與設定檔無縫銜接** — 支援遊戲內指令 `/ashop update` / `/ashop update install [release|beta] [mc版本]` 非同步檢查與下載最新發布版本，自動偵測伺服器 Minecraft 版本並精準匹配對應的 `-mc<版本>.jar`（亦支援手動指定版本與向下相容備援）；支援伺服器開機自動檢查/下載（預設關閉，可於設定檔自訂開啟）；外掛升級時自動無痛銜接保留所有自訂設定並補全新項目與中文註解（附帶自動備份）
 - **多語搜尋** — 物品 ID + 本地化名稱，支援自訂語系檔
 - **遊戲內語言切換** — `/lang`，可在 config 新增任意語言
 - **NBT 完整支援與可忽略 Data Components** — 附魔書、藥水、自訂 NBT 皆可交易；支援於 `config.yml`（v5）的 `item-matching.ignored-data-components` 自訂要忽略的 Data Component 鍵值（例如 `minecraft:max_stack_size`、`minecraft:repair_cost`），統一套用至目錄、上架、收購與查價等所有比對流程
@@ -104,7 +104,7 @@ ashop 預設提供完善的原版全物品分類體系。為了維持伺服器�
 
 ## 安裝
 
-1. 依伺服器版本將對應 JAR（如 `ashop-1.12.0-mc26.3.jar`、`ashop-1.12.0-mc26.4.jar`；亦提供 `26.1`、`26.2`、`26.4.1` 建置產物）放入 `plugins/` 資料夾
+1. 依伺服器版本將對應 JAR（如 `ashop-1.13.0-mc26.3.jar`、`ashop-1.13.0-mc26.4.jar`；亦提供 `26.1`、`26.2`、`26.4.1` 建置產物）放入 `plugins/` 資料夾
 2. 安裝 [Vault](https://www.spigotmc.org/resources/vault.34315/) 及經濟插件（如 EssentialsX）
 3. 重啟伺服器
 

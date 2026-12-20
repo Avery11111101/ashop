@@ -3,6 +3,20 @@
 All notable changes to ashop are documented here.  
 ashop 的所有重要變更皆記錄於此。
 
+## [1.13.0] - 2026-12-20
+
+### Added & Fixed / 功能強化與問題修復
+- **Version-Aware In-Game Updater (遊戲內自動更新多版本精準匹配)**:
+  - Added `ReleaseAssetSelector` to parse `-mc<version>.jar` suffixes and select the best matching JAR for the running server's Minecraft version (`EXACT` > `MINOR` > `COMPATIBLE_OLDER` > `GENERIC` > `FALLBACK`).
+  - Fixed an issue where servers (e.g., Paper `26.3`) could download the wrong release asset (e.g., `mc26.1`) because GitHub API returns assets alphabetically and the updater previously picked the first `.jar`.
+  - Updated `/ashop update` output to display the detected server MC version, matched asset filename, and match status, with warnings listing available versions when not an exact match.
+  - Added optional MC version override for `/ashop update install|download [release|beta] [mcVersion]` with Tab completion.
+  **遊戲內自動更新多版本精準匹配**：
+  - 新增 `ReleaseAssetSelector`，依伺服器 Minecraft 版本執行 5 階優先挑選（`精確匹配` > `同系列相容` > `向下相容` > `通用版本` > `備援版本`）。
+  - 修復多版本 Release 中因僅抓第一個 `.jar` 導致伺服器（例如 `26.3`）誤裝 `26.1` 的問題。
+  - `/ashop update` 檢查畫面新增顯示偵測到的伺服器 MC 版本、選用檔名與匹配狀態，若非精確匹配會列出可用版本清單。
+  - 支援手動指定目標 MC 版本：`/ashop update install|download [release|beta] [mc版本]`（含 Tab 補全）。
+
 ## [1.12.1] - 2026-12-20
 
 ### Fixed / 問題修復

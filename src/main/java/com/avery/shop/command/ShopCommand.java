@@ -433,13 +433,14 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        // /shop update download [release|beta]
+        // /shop update download|install [release|beta] [mcVersion]
         if (args.length >= 2 && (args[1].equalsIgnoreCase("download")
                 || args[1].equalsIgnoreCase("install")
                 || args[1].equalsIgnoreCase("下載")
                 || args[1].equalsIgnoreCase("安裝"))) {
             String channel = args.length >= 3 ? args[2] : null;
-            updateService.downloadUpdate(channel, sender, null);
+            String mcVersion = args.length >= 4 ? args[3] : null;
+            updateService.downloadUpdate(channel, mcVersion, sender, null);
             return true;
         }
 
@@ -555,6 +556,31 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
         if (args.length == 3 && sender.hasPermission("shop.admin")
                 && (args[0].equalsIgnoreCase("update") || args[0].equalsIgnoreCase("更新"))) {
             return filter(List.of("release", "beta", "正式版", "測試版"), args[2]);
+        }
+        if (args.length == 4 && sender.hasPermission("shop.admin")
+                && (args[0].equalsIgnoreCase("update") || args[0].equalsIgnoreCase("更新"))
+                && (args[1].equalsIgnoreCase("download") || args[1].equalsIgnoreCase("install")
+                || args[1].equalsIgnoreCase("下載") || args[1].equalsIgnoreCase("安裝"))) {
+            var versions = new ArrayList<String>();
+            var updateService = plugin.getUpdateService();
+            if (updateService != null) {
+                String serverMc = updateService.getServerMcVersion();
+                if (!serverMc.isBlank()) {
+                    versions.add(serverMc);
+                }
+                var catalog = updateService.getCachedCatalog();
+                if (catalog != null) {
+                    var target = args[2].toLowerCase().contains("beta") ? catalog.latestBeta() : catalog.latestOfficial();
+                    if (target != null) {
+                        for (String v : com.avery.shop.update.ReleaseAssetSelector.listAvailableMcVersions(target.jarAssets())) {
+                            if (!versions.contains(v)) {
+                                versions.add(v);
+                            }
+                        }
+                    }
+                }
+            }
+            return filter(versions, args[3]);
         }
         if (args.length == 2 && sender.hasPermission("shop.admin")
                 && (args[0].equalsIgnoreCase("add") || args[0].equalsIgnoreCase("additem") || args[0].equalsIgnoreCase("新增商品"))) {
