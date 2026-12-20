@@ -3,7 +3,7 @@
 # ==========================================
 
 # 設定檔版本（請勿手動修改，用於新版本自動銜接升級）
-config-version: 4
+config-version: 5
 
 # GitHub Releases 自動更新設定 (方案 C 雙重推播制)
 updater:
@@ -192,5 +192,17 @@ storage:
 # 基岩版 (Bedrock / Geyser / Floodgate) 限制設定
 bedrock:
   block-gui: false   # false = 預設允許基岩版玩家開啟 GUI 面板（如欲防範觸控問題可改為 true 禁止並引導至 Discord）
+
+# 物品比對與 Data Components (NBT) 設定
+item-matching:
+  # 比對物品時要忽略的 NBT / Data Component 鍵值（影響目錄、上架、收購、查價等所有比對）
+  # 支援完整格式（例如 "minecraft:max_stack_size"）或簡寫（例如 "max_stack_size"）
+  # 預設留空 []；若伺服器允許玩家調整堆疊上限，可手動加入：
+  #   - "minecraft:max_stack_size"
+  # 其他常見範例：
+  #   - "minecraft:repair_cost"
+  #   - "minecraft:custom_name"
+  #   - "minecraft:lore"
+  ignored-data-components: []
 
 

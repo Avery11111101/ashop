@@ -311,6 +311,8 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         plugin.reloadConfig();
+        com.avery.shop.catalog.DataComponentFilter.reload(
+                plugin.getConfig().getStringList("item-matching.ignored-data-components"), plugin.getLogger());
         plugin.getLocaleService().load();
         catalog.build();
         plugin.getShopConfigService().load(catalog);

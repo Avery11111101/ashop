@@ -881,14 +881,7 @@ public final class ShopConfigService {
     }
 
     private static org.bukkit.inventory.ItemStack normalizeForLookup(org.bukkit.inventory.ItemStack stack) {
-        var copy = stack.clone();
-        copy.setAmount(1);
-        var meta = copy.getItemMeta();
-        if (meta instanceof org.bukkit.inventory.meta.Damageable damageable) {
-            damageable.setDamage(0);
-            copy.setItemMeta(damageable);
-        }
-        return copy;
+        return com.avery.shop.catalog.ItemMatcher.normalizeForTrade(stack);
     }
 
     public double resolveSellRatio(String catalogKey, Material material) {

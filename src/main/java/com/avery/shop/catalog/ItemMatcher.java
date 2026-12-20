@@ -1,48 +1,34 @@
 package com.avery.shop.catalog;
 
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.EnchantmentStorageMeta;
 import org.bukkit.inventory.meta.PotionMeta;
 
 import java.util.Locale;
 
 /**
- * 比對兩個 ItemStack 是否為同一商品（含 NBT / Meta 變體）
+ * 統一比對兩個 ItemStack 是否為同一商品（含 NBT / Data Components 過濾規則）。
+ * 所有比對與指紋計算皆會先經由 DataComponentFilter 移除設定檔指定忽略的覆寫鍵值。
  */
 public final class ItemMatcher {
 
     private ItemMatcher() {}
 
+    /**
+     * 統一比對：忽略數量與 config.yml 指定的 Data Components。
+     */
     public static boolean matches(ItemStack a, ItemStack b) {
         if (a == null || b == null) return false;
         if (a.getType() != b.getType()) return false;
-        if (a.getAmount() != b.getAmount()) {
-            // 上架比對忽略數量，僅比對物品本體
-        }
 
-        var metaA = a.getItemMeta();
-        var metaB = b.getItemMeta();
-        if (metaA == null && metaB == null) return true;
-        if (metaA == null || metaB == null) return false;
-
-        // 藥水：比對藥水類型
-        if (metaA instanceof PotionMeta pmA && metaB instanceof PotionMeta pmB) {
-            return pmA.getBasePotionType() == pmB.getBasePotionType()
-                    && pmA.hasCustomEffects() == pmB.hasCustomEffects()
-                    && (!pmA.hasCustomEffects() || pmA.getCustomEffects().equals(pmB.getCustomEffects()));
-        }
-
-        // 附魔書：比對儲存附魔
-        if (metaA instanceof EnchantmentStorageMeta esmA && metaB instanceof EnchantmentStorageMeta esmB) {
-            return esmA.getStoredEnchants().equals(esmB.getStoredEnchants());
-        }
-
-        // 一般物品：使用 Paper 位元組序列化比對（保留完整 NBT）
-        return ItemStackUtil.serialize(a).equals(ItemStackUtil.serialize(b));
+        var normalizedA = normalizeBase(a);
+        var normalizedB = normalizeBase(b);
+        return ItemStackUtil.serialize(normalizedA).equals(ItemStackUtil.serialize(normalizedB));
     }
 
     /**
-     * 交易比對 — 忽略數量與耐久，用於收購/查價與 shop 設定對照
+     * 交易比對：忽略數量、耐久與 config.yml 指定的 Data Components，用於收購/查價與 shop 設定對照。
      */
     public static boolean matchesForTrade(ItemStack player, ItemStack template) {
         if (player == null || template == null) return false;
@@ -53,37 +39,66 @@ public final class ItemMatcher {
         return matches(normalizedPlayer, normalizedTemplate);
     }
 
-    private static ItemStack normalizeForTrade(ItemStack stack) {
-        var copy = stack.clone();
-        copy.setAmount(1);
-        var meta = copy.getItemMeta();
-        if (meta == null) return copy;
+    /**
+     * 基礎正規化：數量設為 1，並移除 config.yml 指定忽略的覆寫 Data Components。
+     */
+    public static ItemStack normalizeBase(ItemStack stack) {
+        if (stack == null || stack.getType().isAir()) {
+            return stack;
+        }
+        var copy = DataComponentFilter.stripIgnored(stack);
+        if (copy == stack && stack.getAmount() != 1) {
+            copy = stack.clone();
+        }
+        if (copy.getAmount() != 1) {
+            copy.setAmount(1);
+        }
+        return copy;
+    }
 
-        if (meta instanceof org.bukkit.inventory.meta.Damageable damageable) {
+    /**
+     * 交易用正規化：在基礎正規化之外，額外將 Damageable 耐久歸零。
+     */
+    public static ItemStack normalizeForTrade(ItemStack stack) {
+        if (stack == null || stack.getType().isAir()) {
+            return stack;
+        }
+        var copy = normalizeBase(stack);
+        if (copy == stack) {
+            copy = stack.clone();
+        }
+        var meta = copy.getItemMeta();
+        if (meta instanceof Damageable damageable && damageable.getDamage() != 0) {
             damageable.setDamage(0);
             copy.setItemMeta(damageable);
         }
         return copy;
     }
 
+    /**
+     * 產生商品唯一指紋。
+     * 先執行基礎正規化（移除忽略的 Data Components）；
+     * 若藥水/附魔書僅含標準基礎組件（無額外未忽略的覆寫資料），沿用既有簡短鍵值以相容舊資料。
+     */
     public static String fingerprint(ItemStack stack) {
         if (stack == null || stack.getType().isAir()) return "air";
-        if (stack.getAmount() != 1) {
-            var copy = stack.clone();
-            copy.setAmount(1);
-            stack = copy;
-        }
-        var sb = new StringBuilder(stack.getType().name());
+        var normalized = normalizeBase(stack);
+        var sb = new StringBuilder(normalized.getType().name());
 
-        var meta = stack.getItemMeta();
-        if (meta instanceof PotionMeta pm && pm.getBasePotionType() != null) {
+        var meta = normalized.getItemMeta();
+        if (meta instanceof PotionMeta pm
+                && pm.getBasePotionType() != null
+                && !pm.hasCustomEffects()
+                && !DataComponentFilter.hasExtraOverriddenData(normalized, DataComponentFilter.potionBaseComponents())) {
             sb.append(":potion:").append(pm.getBasePotionType().name());
-        } else if (meta instanceof EnchantmentStorageMeta esm && !esm.getStoredEnchants().isEmpty()) {
+        } else if (meta instanceof EnchantmentStorageMeta esm
+                && !esm.getStoredEnchants().isEmpty()
+                && !DataComponentFilter.hasExtraOverriddenData(normalized, DataComponentFilter.enchantedBookBaseComponents())) {
             esm.getStoredEnchants().entrySet().stream()
                     .sorted((e1, e2) -> e1.getKey().getKey().compareTo(e2.getKey().getKey()))
                     .forEach(e -> sb.append(":ench:").append(e.getKey().getKey()).append(":").append(e.getValue()));
         } else {
-            sb.append(":bytes:").append(ItemStackUtil.serialize(stack));
+            sb.append(":bytes:").append(ItemStackUtil.serialize(normalized));
         }
         return sb.toString().toLowerCase(Locale.ROOT);
     }

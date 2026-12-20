@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "com.avery"
-version = "1.11.1"
+version = "1.12.0"
 
 layout.buildDirectory.set(file("${System.getProperty("user.home")}/.gradle_ashop_build"))
 
@@ -23,14 +23,20 @@ repositories {
     }
 }
 
+val targetMcVersion: String = (findProperty("targetMcVersion") as String?)?.trim().orEmpty()
+val apiVersion: String = (findProperty("apiVersion") as String?)?.trim().takeIf { !it.isNullOrEmpty() } ?: "26.3"
+val paperApiVersion: String = (findProperty("paperApiVersion") as String?)?.trim().takeIf { !it.isNullOrEmpty() }
+    ?: "1.21.4-R0.1-SNAPSHOT"
+val jarSuffix: String = if (targetMcVersion.isNotEmpty()) "-mc${targetMcVersion}" else ""
+
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
+    compileOnly("io.papermc.paper:paper-api:${paperApiVersion}")
     compileOnly("com.github.MilkBowl:VaultAPI:1.7.1")
     compileOnly("com.discordsrv:discordsrv:1.29.0")
     implementation("net.dv8tion:JDA:5.0.0-beta.24") {
         exclude(group = "club.minnced", module = "opus-java")
     }
-    testImplementation("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
+    testImplementation("io.papermc.paper:paper-api:${paperApiVersion}")
 }
 
 tasks.test {
@@ -77,8 +83,13 @@ val testIntegrationAndSettings = tasks.register<JavaExec>("testIntegrationAndSet
     mainClass.set("com.avery.shop.integration.IntegrationAndSettingsTest")
 }
 
+val testItemMatching = tasks.register<JavaExec>("testItemMatching") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.avery.shop.catalog.ItemMatchingTest")
+}
+
 tasks.check {
-    dependsOn(verifyCategories, testShopLayout, testMigration, testUpdate, testPriceModel, testStorageAndReport, testDynamicPricing, testIntegrationAndSettings)
+    dependsOn(verifyCategories, testShopLayout, testMigration, testUpdate, testPriceModel, testStorageAndReport, testDynamicPricing, testIntegrationAndSettings, testItemMatching)
 }
 
 java {
@@ -91,7 +102,10 @@ tasks.withType<JavaCompile> {
 }
 
 tasks.processResources {
-    val props = mapOf("version" to version)
+    val props = mapOf(
+        "version" to version,
+        "apiVersion" to apiVersion,
+    )
     inputs.properties(props)
     filesMatching("plugin.yml") {
         expand(props)
@@ -99,7 +113,7 @@ tasks.processResources {
 }
 
 tasks.jar {
-    archiveFileName.set("ashop-${version}.jar")
+    archiveFileName.set("ashop-${version}${jarSuffix}.jar")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from({
         configurations.runtimeClasspath.get().filter { it.name.endsWith(".jar") }.map { zipTree(it) }

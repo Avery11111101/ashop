@@ -46,6 +46,8 @@ public final class ShopPlugin extends JavaPlugin {
         configMigrationService = new ConfigMigrationService(this);
         configMigrationService.migrateIfNeeded();
         reloadConfig();
+        com.avery.shop.catalog.DataComponentFilter.reload(
+                getConfig().getStringList("item-matching.ignored-data-components"), getLogger());
 
         localeService = new LocaleService(this);
         localeService.load();

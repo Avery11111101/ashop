@@ -18,7 +18,7 @@ import java.util.List;
  */
 public final class ConfigMigrationService {
 
-    public static final int CURRENT_CONFIG_VERSION = 4;
+    public static final int CURRENT_CONFIG_VERSION = 5;
 
     private final ShopPlugin plugin;
 

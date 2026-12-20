@@ -10,7 +10,7 @@
 
 > ⚠️ **專案開發聲明**：本專案除了構想在 Minecraft 遊戲中進行實機測試之外，基本上全部程式碼與文檔均由 AI 生成與撰寫，人類開發者（Avery）僅進行架構審核以及功能發想與引導。
 
-Paper **26.1.x ~ 26.4** 伺服器插件（支援 Minecraft 26.3 / 26.4 與 Java 25 運行環境），以**玩家驅動的動態市場**為核心，搭配原版全物品目錄、多語搜尋與 NBT 交易。
+Paper **26.1 ~ 26.4.1** 伺服器插件（主要針對 **Paper 26.3 / 26.4** 實現與測試，CI 同步編譯 `26.1`、`26.2`、`26.3`、`26.4`、`26.4.1` 多版本，Java 25 運行環境），以**玩家驅動的動態市場**為核心，搭配原版全物品目錄、多語搜尋與可自訂 Data Components (NBT) 比對規則。
 
 ---
 
@@ -69,7 +69,7 @@ dynamic-pricing:
 - **GitHub Releases 自動更新與設定檔無縫銜接** — 支援遊戲內指令 `/shop update` 非同步檢查與下載最新發布版本；支援伺服器開機自動檢查/下載（預設關閉，可於設定檔自訂開啟）；外掛升級時自動無痛銜接保留所有自訂設定並補全新項目與中文註解（附帶自動備份）
 - **多語搜尋** — 物品 ID + 本地化名稱，支援自訂語系檔
 - **遊戲內語言切換** — `/lang`，可在 config 新增任意語言
-- **NBT 完整支援** — 附魔書、藥水、自訂 NBT 皆可交易
+- **NBT 完整支援與可忽略 Data Components** — 附魔書、藥水、自訂 NBT 皆可交易；支援於 `config.yml`（v5）的 `item-matching.ignored-data-components` 自訂要忽略的 Data Component 鍵值（例如 `minecraft:max_stack_size`、`minecraft:repair_cost`），統一套用至目錄、上架、收購與查價等所有比對流程
 - **Vault 經濟** — 整合 Vault 及經濟插件
 
 ---
@@ -104,9 +104,25 @@ ashop 預設提供完善的原版全物品分類體系。為了維持伺服器�
 
 ## 安裝
 
-1. 將 `ashop-1.11.1.jar` 放入 `plugins/` 資料夾
+1. 依伺服器版本將對應 JAR（如 `ashop-1.12.0-mc26.3.jar`、`ashop-1.12.0-mc26.4.jar`；亦提供 `26.1`、`26.2`、`26.4.1` 建置產物）放入 `plugins/` 資料夾
 2. 安裝 [Vault](https://www.spigotmc.org/resources/vault.34315/) 及經濟插件（如 EssentialsX）
 3. 重啟伺服器
+
+### 進階設定：忽略特定 NBT / Data Components 鍵值
+
+若伺服器允許玩家調整物品堆疊上限（`minecraft:max_stack_size`）等屬性，導致收購或查價無法匹配商店範本，可於 `config.yml` 設定要忽略的 Data Component 鍵值（預設留空 `[]`，修改後執行 `/shop reload` 即刻生效）：
+
+```yaml
+item-matching:
+  ignored-data-components:
+    - "minecraft:max_stack_size"
+    # 其他常見範例：
+    # - "minecraft:repair_cost"
+    # - "minecraft:custom_name"
+    # - "minecraft:lore"
+```
+
+> 支援完整格式（`"minecraft:max_stack_size"`）與簡寫（`"max_stack_size"`）；此規則會統一套用至目錄、上架、收購、查價等所有比對流程。
 
 ---
 
