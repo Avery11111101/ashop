@@ -104,7 +104,7 @@ ashop 預設提供完善的原版全物品分類體系。為了維持伺服器�
 
 ## 安裝
 
-1. 依伺服器版本將對應 JAR（如 `ashop-1.13.0-mc26.3.jar`、`ashop-1.13.0-mc26.4.jar`；亦提供 `26.1`、`26.2`、`26.4.1` 建置產物）放入 `plugins/` 資料夾
+1. 依伺服器版本將對應 JAR（如 `ashop-1.14.0-mc26.3.jar`、`ashop-1.14.0-mc26.4.jar`；亦提供 `26.1`、`26.2`、`26.4.1` 建置產物）放入 `plugins/` 資料夾
 2. 安裝 [Vault](https://www.spigotmc.org/resources/vault.34315/) 及經濟插件（如 EssentialsX）
 3. 重啟伺服器
 

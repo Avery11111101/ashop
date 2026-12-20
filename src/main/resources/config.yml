@@ -204,5 +204,7 @@ item-matching:
   #   - "minecraft:custom_name"
   #   - "minecraft:lore"
   ignored-data-components: []
+  # 收購箱按 F 進行物品診斷時，是否同步將完整報告輸出至伺服器 Console
+  debug-log-console: false
 
 

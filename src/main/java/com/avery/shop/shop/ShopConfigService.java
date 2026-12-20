@@ -1162,6 +1162,51 @@ public final class ShopConfigService {
         return key;
     }
 
+    public record MaterialCandidate(
+            String categoryId,
+            boolean categoryEnabled,
+            boolean categoryVisible,
+            CatalogEntry entry,
+            ShopItemSetting setting,
+            TradeMode effectiveTradeMode
+    ) {}
+
+    /**
+     * 查詢商店設定中所有同材質的候選項目（含停用分類與停用商品），供收購箱 Debug 模式診斷使用。
+     */
+    public List<MaterialCandidate> findMaterialCandidates(Material material, ItemCatalog catalog) {
+        if (material == null || material.isAir()) {
+            return List.of();
+        }
+        var results = new ArrayList<MaterialCandidate>();
+        for (var data : categories.values()) {
+            var def = data.getDefinition();
+            boolean catEnabled = def.isEnabled();
+            boolean catVisible = isCategoryVisible(data.getCategoryId());
+            for (var setting : data.getItems().values()) {
+                var parsed = ShopItemResolver.parseMaterial(setting.getMaterialId());
+                if (parsed != material) {
+                    continue;
+                }
+                var entry = ShopItemResolver.resolve(setting.getCatalogKey(), setting.getMaterialId(), catalog)
+                        .orElse(null);
+                if (entry == null && catalog != null) {
+                    entry = catalog.getByKey(setting.getCatalogKey());
+                }
+                var tradeMode = getItemTradeMode(setting.getCatalogKey());
+                results.add(new MaterialCandidate(
+                        data.getCategoryId(),
+                        catEnabled,
+                        catVisible,
+                        entry,
+                        setting,
+                        tradeMode
+                ));
+            }
+        }
+        return results;
+    }
+
     private static void deleteDirectory(File dir) throws IOException {
         var children = dir.listFiles();
         if (children != null) {

@@ -3,6 +3,20 @@
 All notable changes to ashop are documented here.  
 ashop 的所有重要變更皆記錄於此。
 
+## [1.14.0] - 2026-12-20
+
+### Added / 新增功能
+- **Sell Box Debug Inspection Mode (收購箱 Debug 比對診斷模式)**:
+  - Added a built-in diagnostic mode in the sell chest (`SELL_TO_SYSTEM`) open to all players without extra permissions or toggles.
+  - Unsellable items in the sell chest now display an extra Lore hint prompting players to press the Swap Offhand key (`F`) to inspect differences.
+  - Pressing `F` (`SWAP_OFFHAND`) on any item in the sell chest deposit area (`0–44`) cancels the swap and outputs a structured chat report comparing shop configuration, `TradeMode`, active `ignored-data-components`, per-component diff statuses (`IGNORED` / `SAME` / `DIFFERENT` / `PLAYER_ONLY` / `SYSTEM_ONLY`), `hasExtraOverriddenData`, `matchesForTrade`, `fingerprint`, and `serializeAsBytes` byte lengths.
+  - Added optional `item-matching.debug-log-console: false` in `config.yml` to mirror diagnostic reports to the server console.
+  **收購箱 Debug 比對診斷模式**：
+  - 於收購箱（`SELL_TO_SYSTEM`）新增常駐開放給所有玩家的 Debug 比對診斷模式（無需額外權限或開關）。
+  - 不可收購物品的 Lore 新增提示：「按副手切換鍵 (F) 查看與系統的差異」。
+  - 在收購箱投放區（`0 ~ 44`）對任何物品按 `F`（副手切換鍵）會攔截交換並於聊天室輸出完整診斷報告：商店分類與 `TradeMode`、目前生效的 `ignored-data-components`、各 Data Components 差異（`[已忽略]`／`[相同]`／`[不同]`／`[僅玩家有]`／`[僅系統有]`）、`hasExtraOverriddenData`、`matchesForTrade`、`fingerprint` 與 `serializeAsBytes` 長度比對。
+  - `config.yml` 新增可選設定 `item-matching.debug-log-console: false`，開啟時可同步輸出至伺服器 Console。
+
 ## [1.13.0] - 2026-12-20
 
 ### Added & Fixed / 功能強化與問題修復

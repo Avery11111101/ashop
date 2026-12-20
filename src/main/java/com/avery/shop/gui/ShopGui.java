@@ -291,6 +291,8 @@ public final class ShopGui {
 
                 displayLore.add(Component.text(locale.msg(player, "msg.gui.sell.rejected"))
                         .color(NamedTextColor.RED).decoration(TextDecoration.ITALIC, false));
+                displayLore.add(Component.text(locale.msg(player, "msg.gui.sell.debug-hint"))
+                        .color(NamedTextColor.DARK_AQUA).decoration(TextDecoration.ITALIC, false));
 
                 if (hasBuyPrice) {
                     displayLore.add(Component.text(locale.msg(player, "msg.gui.sell.item-buy-only",

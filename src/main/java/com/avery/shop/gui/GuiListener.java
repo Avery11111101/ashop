@@ -321,6 +321,17 @@ public final class GuiListener implements Listener {
                 return;
             }
 
+            // 投放區 0-44：按副手切換鍵 (F) 觸發 Debug 比對診斷並攔截交換
+            if (event.getClick() == ClickType.SWAP_OFFHAND) {
+                event.setCancelled(true);
+                var topInv = event.getView().getTopInventory();
+                var current = topInv.getItem(rawSlot);
+                if (current != null && !current.getType().isAir()) {
+                    SellItemDebugger.diagnose(shopManager, player, current);
+                }
+                return;
+            }
+
             // 投放區 0-44：在物品被拿取、移動、快捷鍵交換或丟出前，先將當前格子還原為純淨原物
             var topInv = event.getView().getTopInventory();
             var current = topInv.getItem(rawSlot);
