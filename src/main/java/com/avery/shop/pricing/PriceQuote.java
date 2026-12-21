@@ -1,18 +1,49 @@
 package com.avery.shop.pricing;
 
+import java.util.List;
+
 /**
- * 動態報價結果
+ * 報價結果（包含定價、影響因子與最終實際價格）
  */
-public record PriceQuote(double price, double multiplier, double changePercent, PriceCap cap) {
+public record PriceQuote(
+        double price,
+        double multiplier,
+        double changePercent,
+        PriceCap cap,
+        double fixedPrice,
+        List<PriceFactor> factors
+) {
 
     public enum PriceCap {
         NONE, MAX, MIN
     }
 
-    private static final PriceQuote UNAVAILABLE = new PriceQuote(-1, 0, 0, PriceCap.NONE);
+    public enum FactorType {
+        DYNAMIC,
+        SCARCITY,
+        SELL_RATIO,
+        DURABILITY,
+        MULT_CAP_MAX,
+        MULT_CAP_MIN,
+        PRICE_CAP_MAX,
+        PRICE_CAP_MIN,
+        ARBITRAGE_LOCK
+    }
+
+    public record PriceFactor(FactorType type, String value) {}
+
+    private static final PriceQuote UNAVAILABLE = new PriceQuote(-1, 0, 0, PriceCap.NONE, -1, List.of());
+
+    public PriceQuote(double price, double multiplier, double changePercent, PriceCap cap) {
+        this(price, multiplier, changePercent, cap, price, List.of());
+    }
 
     public PriceQuote(double price, double multiplier, double changePercent) {
-        this(price, multiplier, changePercent, PriceCap.NONE);
+        this(price, multiplier, changePercent, PriceCap.NONE, price, List.of());
+    }
+
+    public PriceQuote {
+        factors = factors == null ? List.of() : List.copyOf(factors);
     }
 
     public static PriceQuote unavailable() {
@@ -21,6 +52,18 @@ public record PriceQuote(double price, double multiplier, double changePercent, 
 
     public boolean available() {
         return price >= 0;
+    }
+
+    public boolean hasFactors() {
+        return !factors.isEmpty();
+    }
+
+    public PriceQuote withBreakdown(double newFixedPrice, List<PriceFactor> newFactors) {
+        return new PriceQuote(price, multiplier, changePercent, cap, newFixedPrice, newFactors);
+    }
+
+    public PriceQuote withPriceAndFactors(double newPrice, double newFixedPrice, List<PriceFactor> newFactors) {
+        return new PriceQuote(newPrice, multiplier, changePercent, cap, newFixedPrice, newFactors);
     }
 
     public String trendSymbol() {

@@ -3,6 +3,34 @@
 All notable changes to ashop are documented here.  
 ashop 的所有重要變更皆記錄於此。
 
+## [1.15.0] - 2026-12-21
+
+### Added / 新增功能
+- **Unified Price Breakdown Display (統一「定價／影響／實際價」明細顯示)**:
+  - Added `PriceBreakdownFormatter` and extended `PriceQuote` to track `fixedPrice` (post-exchange price from `items.yml`) and structured `PriceFactor` entries (`DYNAMIC`, `SCARCITY`, `SELL_RATIO`, `DURABILITY`, `MULT_CAP_*`, `PRICE_CAP_*`, `ARBITRAGE_LOCK`).
+  - Applied consistent breakdown display across shop GUI (catalog, buy quantity, buy confirm, sellable list, sell box preview), `/shop price`, Discord panel embeds, and sell box debug output.
+  - Added corresponding keys in `zh_tw.properties` and `en_us.properties` (backwards-compatible with customized `data/locales/` files).
+  **統一「定價／影響／實際價」明細顯示**：
+  - 新增 `PriceBreakdownFormatter` 並擴充 `PriceQuote`，明確區分「定價（經固定匯率調整後）」與各項影響因子（動態、稀缺、收購比例、耐久、倍率上下限、金額上下限、套利防護鎖）。
+  - 統一套用於商店 GUI（瀏覽、購買數量、購買確認、可收購列表、收購箱預覽）、`/shop price`、Discord 面板與收購箱 Debug 輸出。
+  - 補齊 `zh_tw.properties` 與 `en_us.properties` 語系鍵（舊有自訂語系檔會自動由內建語系補齊，可無痛升級）。
+
+### Changed & Fixed / 調整與修復
+- **Per-Transaction Dynamic Pricing & Safer Config Reload (動態定價改為每筆交易計數與安全熱重載)**:
+  - Changed dynamic buy/sell counting from per-unit quantity to per-transaction (and flagged `arbitrageLocked` on batch sell quotes).
+  - Auto-resets an item's `market-data.yml` dynamic multiplier when its `items.yml` price changes on `/shop reload` or admin GUI price edit (first boot only captures baseline snapshot without wiping existing data).
+  - Stopped `/shop resync-prices` from auto-writing individual `sell-ratio` fields so manual overrides are preserved.
+  - Fixed `auto-reversion` to respect `dynamic-pricing.system-shop`, clamp overshot deviations, and show exchange-adjusted values in logs.
+  - Applied `shop.pricing.min-price`, `max-price`, and `round-to` bounds in `DynamicPricingService`.
+  - Fixed `listings` mode zero-stock scarcity bonus, aligned `system-shop.sell-ratio` fallback to `0.667`, added `min-multiplier <= max-multiplier` validation/auto-swap, synchronized `market` map for thread safety, removed duplicate `pricingService.load()`, and clarified `config.yml` comments (marked `shop.pricing.reference-price` deprecated).
+  **動態定價改為每筆交易計數與安全熱重載**：
+  - 動態定價買賣計數由「每件數量」改為「每筆交易」，批次收購報價新增 `arbitrageLocked` 標記。
+  - `/shop reload` 或管理員 GUI 修改 `items.yml` 定價時，自動重置該物品的 `market-data.yml` 動態倍率（升級後首次啟動僅建立快照，不會誤清既有資料）。
+  - `/shop resync-prices` 不再自動回寫個別 `sell-ratio`，完整保留手動覆寫。
+  - 修復 `auto-reversion` 未檢查 `dynamic-pricing.system-shop`、超調未夾回上下限及日誌未套用固定匯率的問題。
+  - `DynamicPricingService` 完整套用 `shop.pricing.min-price`、`max-price` 與 `round-to` 限制。
+  - 修復 `listings` 模式零庫存稀缺誤加價、對齊 `sell-ratio` 預設值為 `0.667`、新增 `min-multiplier <= max-multiplier` 檢查與自動對調、強化 `market` 執行緒安全、移除重複 `pricingService.load()`，並更新 `config.yml` 註解（標記 `shop.pricing.reference-price` 為已棄用）。
+
 ## [1.14.0] - 2026-12-20
 
 ### Added / 新增功能

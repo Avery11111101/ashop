@@ -150,18 +150,22 @@ public final class ShopCommand implements CommandExecutor, TabCompleter {
                 }
 
                 if (canBuy && buyQuote.available()) {
-                    player.sendMessage("§a" + locale.msg(player, "msg.price.buy-result",
-                            shopManager.getEconomy().format(buyQuote.price()),
-                            buyQuote.formatTrend(locale, player)));
+                    player.sendMessage("§a" + locale.msg(player, "msg.price.buy-header"));
+                    for (var line : com.avery.shop.pricing.PriceBreakdownFormatter.formatLines(
+                            locale, player, buyQuote, shopManager.getEconomy()::format, false)) {
+                        player.sendMessage("§7  " + line);
+                    }
                 } else if (canBuy) {
                     player.sendMessage("§c" + locale.msg(player, "msg.price.buy-unavailable"));
                 }
 
                 if (shopManager.isSellToSystemEnabled()) {
                     if (canSell && sellQuote.available()) {
-                        player.sendMessage("§a" + locale.msg(player, "msg.price.sell-result",
-                                shopManager.getEconomy().format(sellQuote.price()),
-                                sellQuote.formatTrend(locale, player)));
+                        player.sendMessage("§a" + locale.msg(player, "msg.price.sell-header"));
+                        for (var line : com.avery.shop.pricing.PriceBreakdownFormatter.formatLines(
+                                locale, player, sellQuote, shopManager.getEconomy()::format, true)) {
+                            player.sendMessage("§7  " + line);
+                        }
                     } else if (canSell) {
                         player.sendMessage("§c" + locale.msg(player, "msg.price.sell-unavailable"));
                     } else {

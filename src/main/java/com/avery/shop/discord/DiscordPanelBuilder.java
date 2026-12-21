@@ -195,18 +195,19 @@ public class DiscordPanelBuilder {
                 double sellPrice = plugin.getShopManager().getSellToSystemQuote(entry.getTemplate()).price();
                 TradeMode tradeMode = plugin.getShopConfigService().getItemTradeMode(catalogKey);
 
+                String fixedStr = String.format("$%.1f", buyQuote.fixedPrice());
                 String priceStr = tradeMode.allowsBuy() ? String.format("$%.1f", buyQuote.price()) : "不可購買";
                 String sellStr = tradeMode.allowsSell() ? String.format("$%.1f", sellPrice) : "不可收購";
-                String trendStr = buyQuote.formatTrend();
+                String factorStr = com.avery.shop.pricing.PriceBreakdownFormatter.formatFactorsInlineDefault(buyQuote);
 
-                desc.append(String.format("• **%s** — 買: `%s` | 賣: `%s` %s\n",
-                        itemName, priceStr, sellStr, trendStr.isEmpty() ? "" : "(" + trendStr + ")"));
+                desc.append(String.format("• **%s** — 定價: `%s` | 實際買: `%s` | 實際賣: `%s` (%s)\n",
+                        itemName, fixedStr, priceStr, sellStr, factorStr));
 
                 itemSelect.addOption(clampString(itemName + " - 買: " + priceStr, 95), shortKey, "點擊查看詳情與購買");
             }
 
             embed.setDescription(desc.toString());
-            embed.setFooter(String.format("頁數: %d/%d • 所有價格為即時動態價格", page + 1, totalPages), null);
+            embed.setFooter(String.format("頁數: %d/%d • 定價為固定匯率調整後基準價，實際價含影響因子", page + 1, totalPages), null);
 
             layoutRows.add(ActionRow.of(itemSelect.build()));
         }
@@ -289,12 +290,13 @@ public class DiscordPanelBuilder {
             double sellPrice = plugin.getShopManager().getSellToSystemQuote(entry.getTemplate()).price();
             TradeMode tradeMode = plugin.getShopConfigService().getItemTradeMode(catalogKey);
 
+            String fixedStr = String.format("$%.1f", buyQuote.fixedPrice());
             String priceStr = tradeMode.allowsBuy() ? String.format("$%.1f", buyQuote.price()) : "不可購買";
             String sellStr = tradeMode.allowsSell() ? String.format("$%.1f", sellPrice) : "不可收購";
-            String trendStr = buyQuote.formatTrend();
+            String factorStr = com.avery.shop.pricing.PriceBreakdownFormatter.formatFactorsInlineDefault(buyQuote);
 
-            desc.append(String.format("• **%s** — 買: `%s` | 賣: `%s` %s\n",
-                    itemName, priceStr, sellStr, trendStr.isEmpty() ? "" : "(" + trendStr + ")"));
+            desc.append(String.format("• **%s** — 定價: `%s` | 實際買: `%s` | 實際賣: `%s` (%s)\n",
+                    itemName, fixedStr, priceStr, sellStr, factorStr));
 
             itemSelect.addOption(clampString(itemName + " - 買: " + priceStr, 95), shortKey, "點擊查看詳情與購買");
         }
@@ -351,9 +353,13 @@ public class DiscordPanelBuilder {
                 .setColor(new Color(241, 196, 15))
                 .addField("標籤 ID", "`" + clampString(catalogKey, 60) + "`", true)
                 .addField("交易模式", getTradeModeText(tradeMode), true)
-                .addField("價格動態趨勢", buyQuote.formatTrend().isEmpty() ? "穩定" : buyQuote.formatTrend(), true)
-                .addField("單價", tradeMode.allowsBuy() ? String.format("**$%.2f**", unitPrice) : "暫不開放購買", true)
-                .addField("收購單價", tradeMode.allowsSell() ? String.format("**$%.2f**", sellQuote.price()) : "暫不開放收購", true)
+                .addField("定價（含固定匯率）", String.format("**$%.2f**", buyQuote.fixedPrice()), true)
+                .addField("購買影響因子", com.avery.shop.pricing.PriceBreakdownFormatter.formatFactorsInlineDefault(buyQuote), true)
+                .addField("實際購買單價", tradeMode.allowsBuy() ? String.format("**$%.2f**", unitPrice) : "暫不開放購買", true)
+                .addField("收購影響因子", tradeMode.allowsSell()
+                        ? com.avery.shop.pricing.PriceBreakdownFormatter.formatFactorsInlineDefault(sellQuote)
+                        : "暫不開放收購", true)
+                .addField("實際收購單價", tradeMode.allowsSell() ? String.format("**$%.2f**", sellQuote.price()) : "暫不開放收購", true)
                 .addField("單組上限", maxStack + " 個", true);
 
         if (tradeMode.allowsBuy()) {

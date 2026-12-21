@@ -98,6 +98,9 @@ public final class ShopAdminService {
                 : cfg.getDouble(field.configPath());
         double next = increase ? current + field.step() : current - field.step();
         next = Math.max(field.min(), Math.min(field.max(), next));
+        if (!validateMultRange(fieldId, next, cfg)) {
+            return false;
+        }
         if (field.type() == ConfigValueType.INTEGER) {
             cfg.set(field.configPath(), (int) Math.round(next));
         } else {
@@ -127,6 +130,7 @@ public final class ShopAdminService {
                 case PERCENT, RATIO, MONEY -> {
                     double v = Double.parseDouble(raw.trim());
                     if (v < field.min() || v > field.max()) return false;
+                    if (!validateMultRange(fieldId, v, cfg)) return false;
                     cfg.set(field.configPath(), v);
                 }
             }
@@ -162,11 +166,30 @@ public final class ShopAdminService {
         return Optional.of(new ResolvedShopItem(entry, setting.get(), categoryId));
     }
 
+    private boolean validateMultRange(String fieldId, double newValue,
+                                      org.bukkit.configuration.file.FileConfiguration cfg) {
+        if ("min-mult".equals(fieldId)) {
+            double maxMult = cfg.getDouble("dynamic-pricing.max-multiplier", 5.0);
+            return newValue <= maxMult;
+        }
+        if ("max-mult".equals(fieldId)) {
+            double minMult = cfg.getDouble("dynamic-pricing.min-multiplier", 0.2);
+            return newValue >= minMult;
+        }
+        return true;
+    }
+
     public boolean updateItemPrice(ItemCatalog catalog, String catalogKey, double price) {
         if (price < 0) return false;
-        return updateItemYaml(catalog, catalogKey, yamlPath -> {
+        boolean ok = updateItemYaml(catalog, catalogKey, yamlPath -> {
             yamlPath.yaml.set(yamlPath.path + ".price", price);
         });
+        if (ok && plugin.getPricingService() != null) {
+            if (plugin.getPricingService().resetItemMarket(catalogKey)) {
+                plugin.getPricingService().save();
+            }
+        }
+        return ok;
     }
 
     public boolean setItemEnabled(ItemCatalog catalog, String catalogKey, boolean enabled) {

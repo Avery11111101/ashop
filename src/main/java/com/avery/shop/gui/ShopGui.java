@@ -272,16 +272,16 @@ public final class ShopGui {
                             .color(NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false));
                 }
 
-                if (manager.getPricing().isEnabled()) {
-                    displayLore.add(Component.text(locale.msg(player, "msg.gui.sell.unit-price-dynamic",
-                                    manager.getEconomy().format(unitSell),
-                                    sellQuote.formatTrend(locale, player)))
-                            .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
+                var sellDisplayQuote = sellQuote;
+                if (batchSellQuote.arbitrageLocked()) {
+                    var lockFactors = new ArrayList<>(sellQuote.factors());
+                    lockFactors.add(new com.avery.shop.pricing.PriceQuote.PriceFactor(
+                            com.avery.shop.pricing.PriceQuote.FactorType.ARBITRAGE_LOCK, ""));
+                    sellDisplayQuote = sellQuote.withPriceAndFactors(unitSell, sellQuote.fixedPrice(), lockFactors);
                 } else {
-                    displayLore.add(Component.text(locale.msg(player, "msg.gui.sell.unit-price",
-                                    manager.getEconomy().format(unitSell)))
-                            .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
+                    sellDisplayQuote = sellQuote.withPriceAndFactors(unitSell, sellQuote.fixedPrice(), sellQuote.factors());
                 }
+                appendPriceBreakdownLore(manager, player, locale, displayLore, sellDisplayQuote, true);
                 displayLore.add(Component.text(locale.msg(player, "msg.gui.sell.subtotal",
                                 manager.getEconomy().format(subtotalSell)))
                         .color(NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
@@ -735,8 +735,7 @@ public final class ShopGui {
         var displayLore = new ArrayList<Component>();
         displayLore.add(Component.text(locale.msg(player, "msg.gui.buy-confirm.amount", clampedAmount))
                 .color(NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false));
-        displayLore.add(Component.text(locale.msg(player, "msg.gui.buy-confirm.unit-price", unitStr))
-                .color(NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false));
+        appendPriceBreakdownLore(manager, player, locale, displayLore, quote, false);
         displayLore.add(Component.text(locale.msg(player, "msg.gui.buy-confirm.total", totalStr))
                 .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         displayMeta.lore(displayLore);
@@ -881,14 +880,20 @@ public final class ShopGui {
                                         List<Component> lore,
                                         com.avery.shop.pricing.PriceQuote quote,
                                         boolean dynamic) {
-        var priceStr = manager.getEconomy().format(quote.price());
-        if (dynamic) {
-            lore.add(Component.text(locale.msg(player, "msg.gui.price-dynamic",
-                            priceStr, quote.formatTrend(locale, player)))
-                    .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
-        } else {
-            lore.add(Component.text(locale.msg(player, "msg.gui.price", priceStr))
-                    .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
+        appendPriceBreakdownLore(manager, player, locale, lore, quote, false);
+    }
+
+    private static void appendPriceBreakdownLore(ShopManager manager, Player player,
+                                                 com.avery.shop.locale.LocaleService locale,
+                                                 List<Component> lore,
+                                                 com.avery.shop.pricing.PriceQuote quote,
+                                                 boolean isSell) {
+        var lines = com.avery.shop.pricing.PriceBreakdownFormatter.formatLines(
+                locale, player, quote, manager.getEconomy()::format, isSell);
+        for (int i = 0; i < lines.size(); i++) {
+            var color = (i == lines.size() - 1) ? NamedTextColor.GOLD : NamedTextColor.GRAY;
+            lore.add(Component.text(lines.get(i))
+                    .color(color).decoration(TextDecoration.ITALIC, false));
         }
     }
 
@@ -949,17 +954,7 @@ public final class ShopGui {
 
             var sellQuote = manager.getSellToSystemQuote(entry.getTemplate());
             if (sellQuote.available()) {
-                var unit = sellQuote.price();
-                if (manager.getPricing().isEnabled()) {
-                    lore.add(Component.text(locale.msg(player, "msg.gui.sellable.price-dynamic",
-                                    manager.getEconomy().format(unit),
-                                    sellQuote.formatTrend(locale, player)))
-                            .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
-                } else {
-                    lore.add(Component.text(locale.msg(player, "msg.gui.sellable.price",
-                                    manager.getEconomy().format(unit)))
-                            .color(NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
-                }
+                appendPriceBreakdownLore(manager, player, locale, lore, sellQuote, true);
             } else {
                 lore.add(Component.text(locale.msg(player, "msg.gui.sell.rejected"))
                         .color(NamedTextColor.RED).decoration(TextDecoration.ITALIC, false));

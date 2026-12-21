@@ -62,7 +62,6 @@ public final class ShopPlugin extends JavaPlugin {
         economyService.setup();
 
         pricingService = new DynamicPricingService(this, itemCatalog);
-        pricingService.load();
 
         shopConfigService = new ShopConfigService(this);
         shopConfigService.load(itemCatalog);

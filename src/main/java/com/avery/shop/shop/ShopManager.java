@@ -105,7 +105,8 @@ public final class ShopManager {
     }
 
     public double getSellRatio() {
-        return plugin.getConfig().getDouble("system-shop.sell-ratio", 0.5);
+        return plugin.getConfig().getDouble("system-shop.sell-ratio",
+                com.avery.shop.catalog.SurvivalPriceModel.defaultSellRatio());
     }
 
     public boolean usesCatalogBrowse() {
@@ -210,12 +211,14 @@ public final class ShopManager {
         return pricing.quote(catalogKey, base, quoteStock(catalogKey));
     }
 
-    /** catalog 模式視為系統無限供應，避免 scarcity 虛高 */
+    /** catalog 模式視為系統無限供應；listings 模式若目前無掛單也視為無稀缺資料，避免虛高 */
     private int quoteStock(String catalogKey) {
+        int refStock = plugin.getConfig().getInt("dynamic-pricing.reference-stock", 5);
         if (isCatalogMode()) {
-            return plugin.getConfig().getInt("dynamic-pricing.reference-stock", 5);
+            return refStock;
         }
-        return index.getStock(catalogKey);
+        int stock = index.getStock(catalogKey);
+        return stock <= 0 ? refStock : stock;
     }
 
     public double getEffectivePrice(ShopListing listing) {
@@ -289,20 +292,38 @@ public final class ShopManager {
         var ratio = resolveSellRatio(tradeItem);
         var baseSellPrice = buyQuote.price() * ratio;
         var sellPrice = baseSellPrice;
-        
+
+        var factors = new ArrayList<PriceQuote.PriceFactor>();
+        if (Math.abs(ratio - 1.0) > 0.0001) {
+            factors.add(new PriceQuote.PriceFactor(
+                    PriceQuote.FactorType.SELL_RATIO,
+                    String.format("%.1f%%", ratio * 100.0)));
+        }
+        for (var f : buyQuote.factors()) {
+            if (f.type() != PriceQuote.FactorType.PRICE_CAP_MAX
+                    && f.type() != PriceQuote.FactorType.PRICE_CAP_MIN) {
+                factors.add(f);
+            }
+        }
+
         var meta = tradeItem.getItemMeta();
         if (meta instanceof org.bukkit.inventory.meta.Damageable damageable) {
             int maxDurability = tradeItem.getType().getMaxDurability();
             if (maxDurability > 0 && damageable.getDamage() > 0) {
                 double remainingDurability = Math.max(0, maxDurability - damageable.getDamage());
                 double durabilityRatio = remainingDurability / maxDurability;
-                sellPrice = (baseSellPrice / 2.0) + ((baseSellPrice / 2.0) * durabilityRatio);
+                double durabilityFactor = 0.5 + 0.5 * durabilityRatio;
+                sellPrice = baseSellPrice * durabilityFactor;
+                factors.add(new PriceQuote.PriceFactor(
+                        PriceQuote.FactorType.DURABILITY,
+                        String.format("%.0f%%", durabilityFactor * 100.0)));
             }
         }
-        
+
         sellPrice = Math.max(0.01, sellPrice);
-        // 收購價相對於基準收購價的真實漲跌幅與購買價同比例，不再額外乘上 sellRatio
-        return new PriceQuote(sellPrice, buyQuote.multiplier(), buyQuote.changePercent(), buyQuote.cap());
+        // 收購價的「定價」同樣為經固定匯率調整後的商品定價，再列出收購比例／動態／耐久等影響
+        return new PriceQuote(sellPrice, buyQuote.multiplier(), buyQuote.changePercent(),
+                buyQuote.cap(), buyQuote.fixedPrice(), factors);
     }
 
     private double resolveSellRatio(ItemStack item) {
@@ -481,7 +502,8 @@ public final class ShopManager {
             String key = entry.getKey();
             int count = entry.getValue();
             var stock = quoteStock(key);
-            pricing.recordBatchSell(key, stock, count);
+            // 動態定價依「每筆交易」計數（同一批出售該品項只推進 1 次）
+            pricing.recordSell(key, stock);
 
             if (plugin.getReportService() != null) {
                 double earned = keyEarned.getOrDefault(key, 0.0);
@@ -716,7 +738,8 @@ public final class ShopManager {
         }
 
         var stock = quoteStock(catalogKey);
-        pricing.recordBatchBuy(catalogKey, stock, amount);
+        // 動態定價依「每筆交易」計數（單筆購買不論數量皆只推進 1 次）
+        pricing.recordBuy(catalogKey, stock);
         if (plugin.getReportService() != null) {
             plugin.getReportService().recordTransaction("BUY_SYSTEM", buyer.getUniqueId().toString(), buyer.getName(), catalogKey, amount, totalPrice);
         }

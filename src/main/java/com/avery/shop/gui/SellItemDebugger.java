@@ -77,8 +77,13 @@ public final class SellItemDebugger {
         if (canSell && sellQuote != null && sellQuote.available()) {
             lines.add(lineLabel("最終判定：", NamedTextColor.GRAY)
                     .append(Component.text("可收購", NamedTextColor.GREEN).decoration(TextDecoration.BOLD, true))
-                    .append(Component.text(" (單價 " + manager.getEconomy().format(sellQuote.price()) + ")",
+                    .append(Component.text(" (實際單價 " + manager.getEconomy().format(sellQuote.price()) + ")",
                             NamedTextColor.YELLOW)));
+            lines.add(lineLabel("價格明細：", NamedTextColor.GRAY)
+                    .append(Component.text("定價 " + manager.getEconomy().format(sellQuote.fixedPrice())
+                            + " | 影響：" + com.avery.shop.pricing.PriceBreakdownFormatter.formatFactorsInlineDefault(sellQuote)
+                            + " → 實際 " + manager.getEconomy().format(sellQuote.price()),
+                            NamedTextColor.AQUA)));
         } else {
             String reason = resolveRejectReason(resolvedOpt.orElse(null), candidates, canSell, sellQuote != null && sellQuote.available());
             lines.add(lineLabel("最終判定：", NamedTextColor.GRAY)

@@ -45,7 +45,7 @@ system-shop:
   enabled: true
   player-listings: false    # false = 禁止玩家上架
   sell-to-system: true      # 允許 /shop sell 賣給系統
-  sell-ratio: 0.667          # 收購價 = 購買價 × 2/3（閃長岩 9→6、重錘 180000→120000）
+  sell-ratio: 0.667          # 全域預設收購比例：收購價 = 購買價 × sell-ratio（優先序：items.yml 個別覆寫 > 生存模型預設 > 此設定）。註：若受 shop.pricing.max-price 上限（預設 100000）限制，高額商品會先被夾在上限內。
   require-listed-item: true # 只能賣 shop/ 設定中已啟用的物品
 
 # Discord 交易紀錄推播
@@ -96,10 +96,13 @@ shop:
   auto-seed-on-first-run: true   # shop/ 尚無分類時，自動建立預設全物品巢狀商店
   survival-only-defaults: true   # 預設商店僅含生存可取得物品（排除指令方塊、光源方塊、生怪蛋等）
   pricing:
+    # [已棄用] 目前程式碼未讀取此欄位，僅保留向後相容；預設商品基礎價請改看 default-prices.base-price 或 items.yml。
     reference-price: 10.0
 
     # ==========================================
     # 工時經濟定價模型體系 (Standard Labor-Time Valuation Model)
+    # ※ 與下方 exchange 的差別：調整 hourly-wage / vein-miner 後需執行 /shop resync-prices 覆寫 items.yml；
+    #    調整 exchange 則只需 /shop reload 即時套用於「定價」顯示與交易，不會改寫 items.yml。
     # ==========================================
     # 依據玩家獲取物品的方便程度（時間成本、操作門檻、風險係數、工具消耗）建立的科學化經濟模型，
     # 並深度結合伺服器外掛生態（SuperHarvest、AutoPickup、BetterRTP、ChunkEntityLimiter 等）調校。
@@ -118,11 +121,12 @@ shop:
       # 注意：變更此選項後，請輸入 /shop resync-prices 重新套用最新價格至各分類 items.yml。
       vein-miner: false
 
-    # 伺服器匯率（先乘再加）：實際價格 = 基準價 × multiply + add（改 config 後 /shop reload 即生效）
-    # 預設維持 multiply: 1.0 與 add: 0.0，代表不額外縮放偏移。
+    # 伺服器固定匯率（先乘再加）：定價 = items.yml 基礎價 × multiply + add（改 config 後 /shop reload 即生效，不改寫 items.yml）
+    # 遊戲與 Discord 介面所稱的「定價」即為此處匯率調整後的價格。
     exchange:
-      multiply: 1.0    # 倍率，例如 2.0 = 全部基準價 ×2
+      multiply: 1.0    # 倍率，例如 2.0 = 全部定價 ×2
       add: 0.0         # 固定加值，例如 30 = 每項再加 30
+    # 若 items.yml 內某商品省略 price 欄位，載入時會自動依工時模型計算並回寫至 items.yml。
     backfill-missing-prices: true
     min-price: 0.01
     max-price: 100000.0
@@ -136,10 +140,10 @@ dynamic-pricing:
   enabled: true
   base-price: 10.0
 
-  # 每被「購買」1 次，價格上漲基準價的 X%（%）
+  # 每完成「1 筆購買交易」（不論該筆數量多少），價格倍率上漲 X%（百分點）
   per-buy-increase: 2.0
 
-  # 每「賣給系統」1 次，價格下跌基準價的 X%（%）；建議與 per-buy-increase 相同（1:1 恢復）
+  # 每完成「1 筆出售交易」（同批次每個品項計 1 筆），價格倍率下跌 X%（百分點）；建議與 per-buy-increase 相同（1:1 恢復）
   per-sell-decrease: 2.0
 
   # 物以稀為貴：市場庫存每少 1 件（相對 reference-stock），額外上漲 X%（%）
@@ -148,7 +152,7 @@ dynamic-pricing:
   # 參考庫存量（用於計算稀缺度，庫存低於此值時漲價）
   reference-stock: 5
 
-  # 價格上下限（基準價倍率）
+  # 價格上下限（定價倍率）；若誤設 min > max，系統會自動對調並發出警告
   min-multiplier: 0.2
   max-multiplier: 5.0
 
@@ -159,12 +163,13 @@ dynamic-pricing:
   # /shop sell 不帶價格時，自動使用建議動態價
   auto-suggest-price: true
 
-  # 基準值物價自動回歸機制（物價偏離基準價時，按時間週期自動向基準價靠攏）
+  # 基準值物價自動回歸機制（物價偏離定價時，按時間週期自動向 1.0x 定價靠攏；若 dynamic-pricing.system-shop 為 false 則略過）
+  # 註：費率為「相對基準倍率的百分點位移」（例如 0.80x → 0.81x），並非當前價格的百分比。
   auto-reversion:
-    enabled: false                # 預設關閉（true = 啟用每小時自動回歸基準價）
+    enabled: false                # 預設關閉（true = 啟用每小時自動回歸定價）
     interval-minutes: 60          # 調整週期（分鐘，預設 60 分鐘 = 1 小時）
-    increase-rate-percent: 1.0    # 漲幅：當物價低於基準價時，每小時回調上漲 % 數
-    decrease-rate-percent: 1.0    # 跌幅：當物價高於基準價時，每小時回調下跌 % 數
+    increase-rate-percent: 1.0    # 漲幅：當倍率低於 1.0x 時，每週期回調的百分點數
+    decrease-rate-percent: 1.0    # 跌幅：當倍率高於 1.0x 時，每週期回調的百分點數
 
 gui:
   rows: 6

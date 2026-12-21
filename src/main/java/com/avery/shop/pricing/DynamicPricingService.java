@@ -6,8 +6,10 @@ import com.avery.shop.catalog.ItemMatcher;
 import com.avery.shop.shop.ShopListing;
 import org.bukkit.inventory.ItemStack;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 動態定價 - 越買越貴、越賣越便宜、物以稀為貴
@@ -21,8 +23,10 @@ public final class DynamicPricingService {
 
     private final ShopPlugin plugin;
     private final ItemCatalog catalog;
-    private final Map<String, MarketData> market = new HashMap<>();
+    private final Object marketLock = new Object();
+    private final Map<String, MarketData> market = new ConcurrentHashMap<>();
     private org.bukkit.scheduler.BukkitTask reversionTask;
+    private volatile boolean warnedInvalidMultRange = false;
 
     public DynamicPricingService(ShopPlugin plugin, ItemCatalog catalog) {
         this.plugin = plugin;
@@ -30,14 +34,30 @@ public final class DynamicPricingService {
     }
 
     public void load() {
-        market.clear();
-        market.putAll(MarketStorage.load(plugin));
+        synchronized (marketLock) {
+            market.clear();
+            market.putAll(MarketStorage.load(plugin));
+        }
         checkAndMigrateConfig();
         startReversionTask();
     }
 
     public void save() {
-        MarketStorage.save(plugin, market);
+        Map<String, MarketData> snapshot;
+        synchronized (marketLock) {
+            snapshot = Map.copyOf(market);
+        }
+        MarketStorage.save(plugin, snapshot);
+    }
+
+    /**
+     * 重置指定物品的動態市場資料（買賣計數歸零），回傳是否原本存在資料。
+     */
+    public boolean resetItemMarket(String catalogKey) {
+        if (catalogKey == null) return false;
+        synchronized (marketLock) {
+            return market.remove(catalogKey) != null;
+        }
     }
 
     public void checkAndMigrateConfig() {
@@ -92,6 +112,9 @@ public final class DynamicPricingService {
         if (!isEnabled() || !isAutoReversionEnabled()) {
             return 0;
         }
+        if (!plugin.getConfig().getBoolean("dynamic-pricing.system-shop", true)) {
+            return 0;
+        }
 
         var cfg = readConfig();
         double increaseRatePercent = plugin.getConfig().getDouble("dynamic-pricing.auto-reversion.increase-rate-percent", 1.0);
@@ -104,50 +127,61 @@ public final class DynamicPricingService {
             return 0;
         }
 
+        double minDev = cfg.minMult - 1.0;
+        double maxDev = cfg.maxMult - 1.0;
+        var shopCfg = plugin.getShopConfigService();
+
         int adjustedCount = 0;
-        for (var entry : market.entrySet()) {
-            String key = entry.getKey();
-            MarketData data = entry.getValue();
+        synchronized (marketLock) {
+            for (var entry : market.entrySet()) {
+                String key = entry.getKey();
+                MarketData data = entry.getValue();
 
-            double basePrice = plugin.getShopConfigService().getBasePrice(key,
-                    plugin.getShopConfigService().findCategoryIdForCatalogKey(key));
+                double rawBasePrice = shopCfg != null
+                        ? shopCfg.getBasePrice(key, shopCfg.findCategoryIdForCatalogKey(key))
+                        : plugin.getConfig().getDouble("dynamic-pricing.base-price", 10.0);
+                double fixedBasePrice = shopCfg != null
+                        ? shopCfg.applyServerPrice(rawBasePrice)
+                        : rawBasePrice;
 
-            double currentDev = data.getTotalBuys() * cfg.perBuy - data.getTotalSells() * cfg.perSell;
+                double rawDev = data.getTotalBuys() * cfg.perBuy - data.getTotalSells() * cfg.perSell;
+                double currentDev = clamp(rawDev, minDev, maxDev);
 
-            if (currentDev > CAP_EPSILON) {
-                if (cfg.perBuy <= 0) continue;
-                double targetDev = Math.max(0.0, currentDev - decreaseDelta);
+                if (currentDev > CAP_EPSILON) {
+                    if (cfg.perBuy <= 0) continue;
+                    double targetDev = Math.max(0.0, currentDev - decreaseDelta);
 
-                double oldMult = 1.0 + currentDev;
-                double newMult = 1.0 + targetDev;
-                double oldPrice = Math.max(0.01, basePrice * clamp(oldMult, cfg.minMult, cfg.maxMult));
-                double newPrice = Math.max(0.01, basePrice * clamp(newMult, cfg.minMult, cfg.maxMult));
+                    double oldMult = 1.0 + currentDev;
+                    double newMult = 1.0 + targetDev;
+                    double oldPrice = applyPriceBounds(fixedBasePrice * oldMult).price();
+                    double newPrice = applyPriceBounds(fixedBasePrice * newMult).price();
 
-                double newBuys = (targetDev + data.getTotalSells() * cfg.perSell) / cfg.perBuy;
-                data.setTotalBuys(newBuys);
-                adjustedCount++;
+                    double newBuys = (targetDev + data.getTotalSells() * cfg.perSell) / cfg.perBuy;
+                    data.setTotalBuys(newBuys);
+                    adjustedCount++;
 
-                plugin.getLogger().info(String.format(
-                        "[物價調整] 物品 %s 價格從 $%.2f (偏離 +%.1f%%) 依跌幅 -%.1f%% 回歸至 $%.2f (基準價: $%.2f)",
-                        key, oldPrice, (oldMult - 1.0) * 100.0, decreaseRatePercent, newPrice, basePrice
-                ));
-            } else if (currentDev < -CAP_EPSILON) {
-                if (cfg.perSell <= 0) continue;
-                double targetDev = Math.min(0.0, currentDev + increaseDelta);
+                    plugin.getLogger().info(String.format(
+                            "[物價調整] 物品 %s 價格從 $%.2f (偏離 +%.1f%%) 依跌幅 -%.1f%% 回歸至 $%.2f (定價: $%.2f)",
+                            key, oldPrice, (oldMult - 1.0) * 100.0, decreaseRatePercent, newPrice, fixedBasePrice
+                    ));
+                } else if (currentDev < -CAP_EPSILON) {
+                    if (cfg.perSell <= 0) continue;
+                    double targetDev = Math.min(0.0, currentDev + increaseDelta);
 
-                double oldMult = 1.0 + currentDev;
-                double newMult = 1.0 + targetDev;
-                double oldPrice = Math.max(0.01, basePrice * clamp(oldMult, cfg.minMult, cfg.maxMult));
-                double newPrice = Math.max(0.01, basePrice * clamp(newMult, cfg.minMult, cfg.maxMult));
+                    double oldMult = 1.0 + currentDev;
+                    double newMult = 1.0 + targetDev;
+                    double oldPrice = applyPriceBounds(fixedBasePrice * oldMult).price();
+                    double newPrice = applyPriceBounds(fixedBasePrice * newMult).price();
 
-                double newSells = (data.getTotalBuys() * cfg.perBuy - targetDev) / cfg.perSell;
-                data.setTotalSells(newSells);
-                adjustedCount++;
+                    double newSells = (data.getTotalBuys() * cfg.perBuy - targetDev) / cfg.perSell;
+                    data.setTotalSells(newSells);
+                    adjustedCount++;
 
-                plugin.getLogger().info(String.format(
-                        "[物價調整] 物品 %s 價格從 $%.2f (偏離 %.1f%%) 依漲幅 +%.1f%% 回歸至 $%.2f (基準價: $%.2f)",
-                        key, oldPrice, (oldMult - 1.0) * 100.0, increaseRatePercent, newPrice, basePrice
-                ));
+                    plugin.getLogger().info(String.format(
+                            "[物價調整] 物品 %s 價格從 $%.2f (偏離 %.1f%%) 依漲幅 +%.1f%% 回歸至 $%.2f (定價: $%.2f)",
+                            key, oldPrice, (oldMult - 1.0) * 100.0, increaseRatePercent, newPrice, fixedBasePrice
+                    ));
+                }
             }
         }
 
@@ -169,29 +203,71 @@ public final class DynamicPricingService {
     }
 
     /**
-     * 批次報價結果（邊際計價 / 離散積分）
+     * 批次報價結果
      */
-    public record BatchQuote(double totalPrice, double finalMultiplier, double averageUnitPrice) {}
+    public record BatchQuote(double totalPrice, double finalMultiplier, double averageUnitPrice, boolean arbitrageLocked) {
+        public BatchQuote(double totalPrice, double finalMultiplier, double averageUnitPrice) {
+            this(totalPrice, finalMultiplier, averageUnitPrice, false);
+        }
+    }
+
+    private record BoundedPrice(double price, boolean cappedMin, boolean cappedMax) {}
 
     /**
-     * 計算當前動態價格
+     * 計算當前動態價格（含定價與影響因子明細）
      */
     public PriceQuote quote(String catalogKey, double basePrice, int activeStock) {
         if (!isEnabled() || catalogKey == null) {
-            return new PriceQuote(basePrice, 1.0, 0.0);
+            var bounded = applyPriceBounds(basePrice);
+            var factors = new ArrayList<PriceQuote.PriceFactor>();
+            if (bounded.cappedMax()) {
+                factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.PRICE_CAP_MAX, ""));
+            } else if (bounded.cappedMin()) {
+                factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.PRICE_CAP_MIN, ""));
+            }
+            return new PriceQuote(bounded.price(), 1.0, 0.0, PriceQuote.PriceCap.NONE, basePrice, factors);
         }
 
-        var data = market.getOrDefault(catalogKey, MarketData.EMPTY);
+        double totalBuys;
+        double totalSells;
+        synchronized (marketLock) {
+            var data = market.getOrDefault(catalogKey, MarketData.EMPTY);
+            totalBuys = data.getTotalBuys();
+            totalSells = data.getTotalSells();
+        }
         var cfg = readConfig();
 
-        double rawMultiplier = rawMultiplier(data, activeStock, cfg);
+        double tradeDelta = totalBuys * cfg.perBuy - totalSells * cfg.perSell;
+        int shortage = Math.max(0, cfg.referenceStock - activeStock);
+        double scarcityDelta = shortage * cfg.perShortage;
+        double rawMultiplier = 1.0 + tradeDelta + scarcityDelta;
         double multiplier = clamp(rawMultiplier, cfg.minMult, cfg.maxMult);
 
-        double price = Math.max(0.01, basePrice * multiplier);
+        var bounded = applyPriceBounds(basePrice * multiplier);
         double changePercent = (multiplier - 1.0) * 100.0;
         var cap = resolveCap(rawMultiplier, multiplier, cfg);
 
-        return new PriceQuote(price, multiplier, changePercent, cap);
+        var factors = new ArrayList<PriceQuote.PriceFactor>();
+        double tradePercent = tradeDelta * 100.0;
+        if (Math.abs(tradePercent) > 0.05) {
+            factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.DYNAMIC, String.format("%+.1f%%", tradePercent)));
+        }
+        double scarcityPercent = scarcityDelta * 100.0;
+        if (scarcityPercent > 0.05) {
+            factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.SCARCITY, String.format("+%.1f%%", scarcityPercent)));
+        }
+        if (cap == PriceQuote.PriceCap.MAX) {
+            factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.MULT_CAP_MAX, ""));
+        } else if (cap == PriceQuote.PriceCap.MIN) {
+            factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.MULT_CAP_MIN, ""));
+        }
+        if (bounded.cappedMax()) {
+            factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.PRICE_CAP_MAX, ""));
+        } else if (bounded.cappedMin()) {
+            factors.add(new PriceQuote.PriceFactor(PriceQuote.FactorType.PRICE_CAP_MIN, ""));
+        }
+
+        return new PriceQuote(bounded.price(), multiplier, changePercent, cap, basePrice, factors);
     }
 
     public PriceQuote quoteForListing(ShopListing listing, int activeStock) {
@@ -206,6 +282,11 @@ public final class DynamicPricingService {
     public double getBasePrice(ShopListing listing) {
         var systemId = java.util.UUID.fromString("00000000-0000-0000-0000-000000000001");
         if (listing.getSellerId().equals(systemId)) {
+            var key = resolveKey(listing.getItem());
+            var shopCfg = plugin.getShopConfigService();
+            if (shopCfg != null && key != null) {
+                return shopCfg.applyServerPrice(shopCfg.getBasePrice(key, shopCfg.findCategoryIdForCatalogKey(key)));
+            }
             return plugin.getConfig().getDouble("dynamic-pricing.base-price",
                     plugin.getConfig().getDouble("default-prices.base-price", 10.0));
         }
@@ -230,63 +311,60 @@ public final class DynamicPricingService {
 
     public double getSuggestedPrice(ItemStack item, int activeStock) {
         var key = resolveKey(item);
-        var base = plugin.getConfig().getDouble("dynamic-pricing.base-price",
-                plugin.getConfig().getDouble("default-prices.base-price", 10.0));
+        var shopCfg = plugin.getShopConfigService();
+        double base;
+        if (shopCfg != null && key != null) {
+            base = shopCfg.applyServerPrice(shopCfg.getBasePrice(key, shopCfg.findCategoryIdForCatalogKey(key)));
+        } else {
+            base = plugin.getConfig().getDouble("dynamic-pricing.base-price",
+                    plugin.getConfig().getDouble("default-prices.base-price", 10.0));
+        }
         return quote(key, base, activeStock).price();
     }
 
     /**
-     * 計算批次購買報價（邊際定價 / 離散積分）
-     * 模擬 0 到 amount-1 次購買時，每次購買後有效 buys 的累加與 multiplier 演進，
-     * 累計 totalPrice = sum(unitPrice_k)。單價以 Math.max(0.01, basePrice * clampedMultiplier) 計。
+     * 計算單筆交易購買報價（動態定價依「每筆交易」計數，不再按數量累進）
      */
     public BatchQuote calculateBatchBuyQuote(String catalogKey, double basePrice, int activeStock, int amount) {
         if (amount <= 0) {
-            return new BatchQuote(0.0, 1.0, Math.max(0.01, basePrice));
+            return new BatchQuote(0.0, 1.0, applyPriceBounds(basePrice).price());
         }
         if (!isEnabled() || catalogKey == null) {
-            double unitPrice = Math.max(0.01, basePrice);
+            double unitPrice = applyPriceBounds(basePrice).price();
             return new BatchQuote(unitPrice * amount, 1.0, unitPrice);
         }
 
-        var data = market.getOrDefault(catalogKey, MarketData.EMPTY);
+        double simBuys;
+        double simSells;
+        synchronized (marketLock) {
+            var data = market.getOrDefault(catalogKey, MarketData.EMPTY);
+            simBuys = data.getTotalBuys();
+            simSells = data.getTotalSells();
+        }
         var cfg = readConfig();
 
-        double simBuys = data.getTotalBuys();
-        double simSells = data.getTotalSells();
-        double totalPrice = 0.0;
+        double rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
+        double clampedMult = clamp(rawMult, cfg.minMult, cfg.maxMult);
+        double unitPrice = applyPriceBounds(basePrice * clampedMult).price();
+        double totalPrice = unitPrice * amount;
 
-        for (int i = 0; i < amount; i++) {
-            double rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
-            double clampedMult = clamp(rawMult, cfg.minMult, cfg.maxMult);
-            double unitPrice = Math.max(0.01, basePrice * clampedMult);
-            totalPrice += unitPrice;
-
-            // 若原本低於下限，先拉回下限再計入本次買入，確保反方向變動立即生效
-            if (rawMult < cfg.minMult - CAP_EPSILON) {
-                double[] adjusted = alignToMinCap(simBuys, simSells, rawMult, cfg);
-                simBuys = adjusted[0];
-                simSells = adjusted[1];
-                rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
-            }
-            // 未達上限才推升價格；達上限則停住
-            if (rawMult < cfg.maxMult - CAP_EPSILON) {
-                simBuys += 1.0;
-            }
+        // 模擬本筆交易結束後的倍率（僅 +1 筆交易）
+        if (rawMult < cfg.minMult - CAP_EPSILON) {
+            double[] adjusted = alignToMinCap(simBuys, simSells, rawMult, cfg);
+            simBuys = adjusted[0];
+            simSells = adjusted[1];
+            rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
         }
+        if (rawMult < cfg.maxMult - CAP_EPSILON) {
+            simBuys += 1.0;
+        }
+        double finalMultiplier = clamp(rawMultiplier(simBuys, simSells, activeStock, cfg), cfg.minMult, cfg.maxMult);
 
-        double finalRawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
-        double finalMultiplier = clamp(finalRawMult, cfg.minMult, cfg.maxMult);
-        double averageUnitPrice = totalPrice / amount;
-
-        return new BatchQuote(totalPrice, finalMultiplier, averageUnitPrice);
+        return new BatchQuote(totalPrice, finalMultiplier, unitPrice);
     }
 
     /**
-     * 計算批次出售報價（邊際定價 / 離散積分）
-     * 模擬 0 到 amount-1 次出售時，每次出售後 effective sells 增加導致 multiplier 下滑，
-     * 累計 totalSellIncome = sum(unitSellPrice_k)。單價以 basePrice * clampedMultiplier * sellRatio 計。
-     * 內含批次交易套利防護判斷：對於同一批次物品，單位的總出售價格不得高於其重新買入成本。
+     * 計算批次出售報價（動態定價依「每筆交易」計數，內含套利防護鎖）
      */
     public BatchQuote calculateBatchSellQuote(String catalogKey, double basePrice, int activeStock, int amount, double sellRatio) {
         return calculateIncrementalSellQuote(catalogKey, basePrice, activeStock, 0, amount, sellRatio, 1.0);
@@ -298,7 +376,7 @@ public final class DynamicPricingService {
     }
 
     /**
-     * 支援同批次 soldOffset 遞減計價與耐久度係數的出售報價計算
+     * 支援耐久度係數的出售報價計算（每筆交易只計算一次動態倍率，不再依數量遞減）
      */
     public BatchQuote calculateIncrementalSellQuote(String catalogKey, double basePrice, int activeStock,
                                                     int soldOffset, int amount, double sellRatio, double durabilityFactor) {
@@ -307,87 +385,59 @@ public final class DynamicPricingService {
         }
         double factor = Math.max(0.0, durabilityFactor);
         if (!isEnabled() || catalogKey == null) {
-            double unitPrice = Math.max(0.01, basePrice * 1.0 * sellRatio * factor);
+            double unitPrice = applyPriceBounds(basePrice * sellRatio * factor).price();
             return new BatchQuote(unitPrice * amount, 1.0, unitPrice);
         }
 
-        var data = market.getOrDefault(catalogKey, MarketData.EMPTY);
+        double simBuys;
+        double simSells;
+        synchronized (marketLock) {
+            var data = market.getOrDefault(catalogKey, MarketData.EMPTY);
+            simBuys = data.getTotalBuys();
+            simSells = data.getTotalSells();
+        }
         var cfg = readConfig();
 
-        double simBuys = data.getTotalBuys();
-        double simSells = data.getTotalSells();
+        double rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
+        double clampedMult = clamp(rawMult, cfg.minMult, cfg.maxMult);
+        double unitPrice = applyPriceBounds(basePrice * clampedMult * sellRatio * factor).price();
+        double totalIncome = unitPrice * amount;
 
-        // 1. 先模擬同批次在此之前已賣出的 soldOffset 次對市場價格的推進（遞減效應）
-        for (int i = 0; i < soldOffset; i++) {
-            double rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
-            if (rawMult > cfg.maxMult + CAP_EPSILON) {
-                double[] adjusted = alignToMaxCap(simBuys, simSells, rawMult, cfg);
-                simBuys = adjusted[0];
-                simSells = adjusted[1];
-                rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
-            }
-            if (rawMult > cfg.minMult + CAP_EPSILON) {
-                simSells += 1.0;
-            }
+        // 模擬本筆交易結束後的倍率（僅 +1 筆交易）
+        if (rawMult > cfg.maxMult + CAP_EPSILON) {
+            double[] adjusted = alignToMaxCap(simBuys, simSells, rawMult, cfg);
+            simBuys = adjusted[0];
+            simSells = adjusted[1];
+            rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
+        }
+        if (rawMult > cfg.minMult + CAP_EPSILON) {
+            simSells += 1.0;
         }
 
-        // 2. 模擬本次 amount 次出售的離散積分計算
-        double totalIncome = 0.0;
-        for (int i = 0; i < amount; i++) {
-            double rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
-            double clampedMult = clamp(rawMult, cfg.minMult, cfg.maxMult);
-            double unitPrice = Math.max(0.01, basePrice * clampedMult * sellRatio * factor);
-            totalIncome += unitPrice;
-
-            // 若原本高於上限，先拉回上限再計入本次賣出，確保反方向變動立即生效
-            if (rawMult > cfg.maxMult + CAP_EPSILON) {
-                double[] adjusted = alignToMaxCap(simBuys, simSells, rawMult, cfg);
-                simBuys = adjusted[0];
-                simSells = adjusted[1];
-                rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
-            }
-            // 未達下限才壓低價格；達下限則停住
-            if (rawMult > cfg.minMult + CAP_EPSILON) {
-                simSells += 1.0;
-            }
-        }
-
-        // 3. 套利防護判斷：對於同一批次物品，單位的總出售價格不得高於其重新買入成本（即總利潤不得大於或等於零）
+        // 套利防護判斷：同一批次的總出售收入不得高於該筆交易後的重新買入成本
+        boolean arbitrageLocked = false;
         double rebuyCost = simulateBatchBuyCost(simBuys, simSells, basePrice, activeStock, amount, cfg);
         if (totalIncome >= rebuyCost) {
-            totalIncome = Math.max(0.01, rebuyCost * 0.99);
+            totalIncome = applyPriceBounds(rebuyCost * 0.99).price();
+            arbitrageLocked = true;
         }
 
         double finalRawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
         double finalMultiplier = clamp(finalRawMult, cfg.minMult, cfg.maxMult);
         double averageUnitPrice = totalIncome / amount;
 
-        return new BatchQuote(totalIncome, finalMultiplier, averageUnitPrice);
+        return new BatchQuote(totalIncome, finalMultiplier, averageUnitPrice, arbitrageLocked);
     }
 
     /**
-     * 模擬在指定的 buys/sells 狀態下買入 amount 個物品所需的總成本
+     * 模擬在指定的 buys/sells 狀態下單筆買入 amount 個物品所需的總成本
      */
     private double simulateBatchBuyCost(double startBuys, double startSells, double basePrice,
                                         int activeStock, int amount, PricingConfig cfg) {
-        double currentBuys = startBuys;
-        double currentSells = startSells;
-        double cost = 0.0;
-        for (int i = 0; i < amount; i++) {
-            double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
-            double clampedMult = clamp(rawMult, cfg.minMult, cfg.maxMult);
-            cost += Math.max(0.01, basePrice * clampedMult);
-            if (rawMult < cfg.minMult - CAP_EPSILON) {
-                double[] adjusted = alignToMinCap(currentBuys, currentSells, rawMult, cfg);
-                currentBuys = adjusted[0];
-                currentSells = adjusted[1];
-                rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
-            }
-            if (rawMult < cfg.maxMult - CAP_EPSILON) {
-                currentBuys += 1.0;
-            }
-        }
-        return cost;
+        double rawMult = rawMultiplier(startBuys, startSells, activeStock, cfg);
+        double clampedMult = clamp(rawMult, cfg.minMult, cfg.maxMult);
+        double unitPrice = applyPriceBounds(basePrice * clampedMult).price();
+        return unitPrice * amount;
     }
 
     /**
@@ -403,29 +453,31 @@ public final class DynamicPricingService {
      */
     public void recordBatchBuy(String catalogKey, int activeStock, int amount) {
         if (!isEnabled() || catalogKey == null || amount <= 0) return;
-        var data = market.computeIfAbsent(catalogKey, k -> new MarketData(0, 0));
-        var cfg = readConfig();
-        double currentBuys = data.getTotalBuys();
-        double currentSells = data.getTotalSells();
-        boolean changed = false;
-        for (int i = 0; i < amount; i++) {
-            double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
-            if (rawMult < cfg.minMult - CAP_EPSILON) {
-                double[] adjusted = alignToMinCap(currentBuys, currentSells, rawMult, cfg);
-                currentBuys = adjusted[0];
-                currentSells = adjusted[1];
-                changed = true;
-                rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+        synchronized (marketLock) {
+            var data = market.computeIfAbsent(catalogKey, k -> new MarketData(0, 0));
+            var cfg = readConfig();
+            double currentBuys = data.getTotalBuys();
+            double currentSells = data.getTotalSells();
+            boolean changed = false;
+            for (int i = 0; i < amount; i++) {
+                double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+                if (rawMult < cfg.minMult - CAP_EPSILON) {
+                    double[] adjusted = alignToMinCap(currentBuys, currentSells, rawMult, cfg);
+                    currentBuys = adjusted[0];
+                    currentSells = adjusted[1];
+                    changed = true;
+                    rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+                }
+                if (rawMult < cfg.maxMult - CAP_EPSILON) {
+                    currentBuys += 1.0;
+                    changed = true;
+                }
+                data.recordAllBuy();
             }
-            if (rawMult < cfg.maxMult - CAP_EPSILON) {
-                currentBuys += 1.0;
-                changed = true;
+            if (changed) {
+                data.setTotalBuys(currentBuys);
+                data.setTotalSells(currentSells);
             }
-            data.recordAllBuy();
-        }
-        if (changed) {
-            data.setTotalBuys(currentBuys);
-            data.setTotalSells(currentSells);
         }
     }
 
@@ -442,34 +494,38 @@ public final class DynamicPricingService {
      */
     public void recordBatchSell(String catalogKey, int activeStock, int amount) {
         if (!isEnabled() || catalogKey == null || amount <= 0) return;
-        var data = market.computeIfAbsent(catalogKey, k -> new MarketData(0, 0));
-        var cfg = readConfig();
-        double currentBuys = data.getTotalBuys();
-        double currentSells = data.getTotalSells();
-        boolean changed = false;
-        for (int i = 0; i < amount; i++) {
-            double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
-            if (rawMult > cfg.maxMult + CAP_EPSILON) {
-                double[] adjusted = alignToMaxCap(currentBuys, currentSells, rawMult, cfg);
-                currentBuys = adjusted[0];
-                currentSells = adjusted[1];
-                changed = true;
-                rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+        synchronized (marketLock) {
+            var data = market.computeIfAbsent(catalogKey, k -> new MarketData(0, 0));
+            var cfg = readConfig();
+            double currentBuys = data.getTotalBuys();
+            double currentSells = data.getTotalSells();
+            boolean changed = false;
+            for (int i = 0; i < amount; i++) {
+                double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+                if (rawMult > cfg.maxMult + CAP_EPSILON) {
+                    double[] adjusted = alignToMaxCap(currentBuys, currentSells, rawMult, cfg);
+                    currentBuys = adjusted[0];
+                    currentSells = adjusted[1];
+                    changed = true;
+                    rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+                }
+                if (rawMult > cfg.minMult + CAP_EPSILON) {
+                    currentSells += 1.0;
+                    changed = true;
+                }
+                data.recordAllSell();
             }
-            if (rawMult > cfg.minMult + CAP_EPSILON) {
-                currentSells += 1.0;
-                changed = true;
+            if (changed) {
+                data.setTotalBuys(currentBuys);
+                data.setTotalSells(currentSells);
             }
-            data.recordAllSell();
-        }
-        if (changed) {
-            data.setTotalBuys(currentBuys);
-            data.setTotalSells(currentSells);
         }
     }
 
     public Map<String, MarketData> getMarketSnapshot() {
-        return Map.copyOf(market);
+        synchronized (marketLock) {
+            return Map.copyOf(market);
+        }
     }
 
     private boolean isAtMaxCap(String catalogKey, int activeStock) {
@@ -548,15 +604,46 @@ public final class DynamicPricingService {
         return PriceQuote.PriceCap.NONE;
     }
 
+    private BoundedPrice applyPriceBounds(double rawPrice) {
+        var cfg = plugin.getConfig();
+        double minPrice = Math.max(0.01, cfg.getDouble("shop.pricing.min-price", 0.01));
+        double maxPrice = Math.max(minPrice, cfg.getDouble("shop.pricing.max-price", 100000.0));
+        double step = cfg.getDouble("shop.pricing.round-to", 0.01);
+
+        boolean cappedMin = rawPrice < minPrice - CAP_EPSILON;
+        boolean cappedMax = rawPrice > maxPrice + CAP_EPSILON;
+        double bounded = Math.max(minPrice, Math.min(maxPrice, rawPrice));
+        if (step > 0) {
+            bounded = Math.round(bounded / step) * step;
+            bounded = Math.max(minPrice, Math.min(maxPrice, bounded));
+        }
+        return new BoundedPrice(bounded, cappedMin, cappedMax);
+    }
+
     private PricingConfig readConfig() {
         var cfg = plugin.getConfig();
+        double minMult = cfg.getDouble("dynamic-pricing.min-multiplier", 0.2);
+        double maxMult = cfg.getDouble("dynamic-pricing.max-multiplier", 5.0);
+        if (minMult > maxMult) {
+            if (!warnedInvalidMultRange) {
+                plugin.getLogger().warning(String.format(
+                        "設定錯誤：dynamic-pricing.min-multiplier (%.2f) 大於 max-multiplier (%.2f)，已自動對調以避免鎖死物價。",
+                        minMult, maxMult));
+                warnedInvalidMultRange = true;
+            }
+            double tmp = minMult;
+            minMult = maxMult;
+            maxMult = tmp;
+        } else {
+            warnedInvalidMultRange = false;
+        }
         return new PricingConfig(
                 cfg.getDouble("dynamic-pricing.per-buy-increase", 2.0) / 100.0,
                 cfg.getDouble("dynamic-pricing.per-sell-decrease", 2.0) / 100.0,
                 cfg.getDouble("dynamic-pricing.per-stock-shortage-increase", 3.0) / 100.0,
                 cfg.getInt("dynamic-pricing.reference-stock", 5),
-                cfg.getDouble("dynamic-pricing.min-multiplier", 0.2),
-                cfg.getDouble("dynamic-pricing.max-multiplier", 5.0)
+                minMult,
+                maxMult
         );
     }
 

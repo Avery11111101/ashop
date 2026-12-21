@@ -33,6 +33,8 @@ public final class ShopConfigService {
     private final ShopPlugin plugin;
     private final Map<String, ShopCategoryData> categories = new LinkedHashMap<>();
     private final Map<String, List<String>> childrenByParent = new LinkedHashMap<>();
+    private final Map<String, Double> lastLoadedPrices = new java.util.HashMap<>();
+    private boolean hasLoadedOnce = false;
     private final ItemPriceCalculator priceCalculator;
     private final ServerPriceExchange priceExchange;
 
@@ -124,10 +126,47 @@ public final class ShopConfigService {
             backfillMissingPrices(catalog);
         }
 
+        detectPriceChangesAndResetMarket();
+
         int total = categories.values().stream().mapToInt(d -> d.getEnabledEntries().size()).sum();
         int roots = getRootCategories().size();
         plugin.getLogger().info("商店載入完成：" + roots + " 個頂層分類、"
                 + categories.size() + " 個節點、" + total + " 項商品");
+    }
+
+    /**
+     * 比對本次載入與上次的 items.yml 定價；若有變更，自動重置該物品的動態市場倍率
+     */
+    private void detectPriceChangesAndResetMarket() {
+        var currentPrices = new java.util.HashMap<String, Double>();
+        for (var data : categories.values()) {
+            for (var setting : data.getItems().values()) {
+                var key = setting.getCatalogKey();
+                if (key != null && !key.isBlank()) {
+                    currentPrices.put(key, setting.getPrice());
+                }
+            }
+        }
+
+        if (hasLoadedOnce && plugin.getPricingService() != null) {
+            int resetCount = 0;
+            for (var entry : currentPrices.entrySet()) {
+                var prev = lastLoadedPrices.get(entry.getKey());
+                if (prev != null && Math.abs(prev - entry.getValue()) > 0.0001) {
+                    if (plugin.getPricingService().resetItemMarket(entry.getKey())) {
+                        resetCount++;
+                    }
+                }
+            }
+            if (resetCount > 0) {
+                plugin.getPricingService().save();
+                plugin.getLogger().info("偵測到商品定價變更，已自動重置 " + resetCount + " 項商品的動態倍率");
+            }
+        }
+
+        lastLoadedPrices.clear();
+        lastLoadedPrices.putAll(currentPrices);
+        hasLoadedOnce = true;
     }
 
     /** shop/ 尚無有效分類或商品時，是否應自動建立預設全物品商店 */
@@ -929,12 +968,7 @@ public final class ShopConfigService {
                         yaml.set("items." + yamlKey + ".price", newPrice);
                         itemChanged = true;
                     }
-
-                    var newRatio = result.sellRatio();
-                    if (Math.abs(itemSection.getDouble("sell-ratio", -1.0) - newRatio) > 0.001) {
-                        yaml.set("items." + yamlKey + ".sell-ratio", newRatio);
-                        itemChanged = true;
-                    }
+                    // 不再自動寫入個別 sell-ratio，保留手動覆寫並讓未覆寫商品跟隨模型／全域 system-shop.sell-ratio
 
                     if (itemChanged) {
                         counter[0]++;

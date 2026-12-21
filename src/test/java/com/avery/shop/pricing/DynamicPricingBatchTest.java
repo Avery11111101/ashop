@@ -7,145 +7,108 @@ import java.lang.reflect.Field;
 import sun.misc.Unsafe;
 
 /**
- * 邊際計價與套利防護單元測試（驗證 FINDING-01 修復成果）
+ * 動態定價「每筆交易計數」、套利防護、邊界驗證與價格明細單元測試
  */
 public class DynamicPricingBatchTest {
 
     public static void main(String[] args) throws Exception {
-        System.out.println("Running DynamicPricingBatchTest (邊際計價與套利防護驗證)...");
+        System.out.println("Running DynamicPricingBatchTest (每筆交易動態定價與修正驗證)...");
 
         ShopPlugin plugin = createMockPlugin();
         DynamicPricingService pricing = new DynamicPricingService(plugin, null);
 
-        testBatchBuyMarginalPricing(pricing);
-        testBatchSellMarginalPricing(pricing);
+        testPerTransactionBuyQuote(pricing);
+        testPerTransactionSellQuote(pricing);
         testArbitrageProtectionNormal(pricing);
         testArbitrageProtectionExtremeRatio(pricing);
         testCapStopAndImmediateReverse(pricing);
         testOvershotCapImmediateReverse(pricing);
+        testInvalidMinMaxMultiplierGuard(plugin, pricing);
+        testResetItemMarket(pricing);
+        testPriceBreakdownAndBounds(plugin, pricing);
 
         System.out.println("==================================================");
         System.out.println("DynamicPricingBatchTest ALL PASSED 100%!");
         System.out.println("==================================================");
     }
 
-    /**
-     * 1. 驗證批次購買離散積分：
-     * 一次批次買 10 個的總價，必須完全等於連續單次購買 10 個的價格總和，
-     * 且遠高於原先漏洞中的「初價 * 數量」扁平計價。
-     */
-    private static void testBatchBuyMarginalPricing(DynamicPricingService pricing) {
-        System.out.println("1. 測試批次購買邊際定價離散積分...");
+    private static void testPerTransactionBuyQuote(DynamicPricingService pricing) {
+        System.out.println("1. 測試單筆購買交易計數（買 10 個只推進 1 次倍率）...");
         String key = "test_diamond";
         double basePrice = 100.0;
         int activeStock = 5;
         int amount = 10;
 
-        // 扁平定價（漏洞狀況）：初價 = 100，買 10 個 = 1000
-        double flatPrice = pricing.quote(key, basePrice, activeStock).price() * amount;
-
-        // 邊際批次報價
+        double singleUnit = pricing.quote(key, basePrice, activeStock).price();
         DynamicPricingService.BatchQuote batchQuote = pricing.calculateBatchBuyQuote(key, basePrice, activeStock, amount);
 
-        // 模擬單筆連續購買 10 次累加
-        double stepByStepTotal = 0.0;
-        for (int i = 0; i < amount; i++) {
-            PriceQuote singleQuote = pricing.quote(key, basePrice, activeStock);
-            stepByStepTotal += singleQuote.price();
-            pricing.recordBuy(key, activeStock);
+        if (Math.abs(batchQuote.totalPrice() - singleUnit * amount) > 1e-4) {
+            throw new AssertionError(String.format("單筆購買總價 $%.2f 應等於單價×數量 $%.2f！",
+                    batchQuote.totalPrice(), singleUnit * amount));
+        }
+        if (Math.abs(batchQuote.finalMultiplier() - 1.02) > 1e-6) {
+            throw new AssertionError(String.format("買 10 個（1 筆交易）後倍率應為 1.02x，實際 %.4fx！",
+                    batchQuote.finalMultiplier()));
         }
 
-        // 驗證 batchQuote.totalPrice 與 stepByStepTotal 精確一致
-        if (Math.abs(batchQuote.totalPrice() - stepByStepTotal) > 1e-4) {
-            throw new AssertionError(String.format("批次購買總價 $%.2f 與逐筆累加總價 $%.2f 不相符！",
-                    batchQuote.totalPrice(), stepByStepTotal));
+        pricing.recordBuy(key, activeStock);
+        PriceQuote after = pricing.quote(key, basePrice, activeStock);
+        if (Math.abs(after.multiplier() - 1.02) > 1e-6) {
+            throw new AssertionError("recordBuy 後倍率應為 1.02x，實際：" + after);
         }
 
-        // 驗證批次總價顯著大於扁平初價總價（因價格隨購買遞增）
-        if (batchQuote.totalPrice() <= flatPrice) {
-            throw new AssertionError(String.format("批次定價 $%.2f 應大於扁平初價 $%.2f！",
-                    batchQuote.totalPrice(), flatPrice));
-        }
-
-        System.out.printf("   OK: 扁平初價=$%.2f, 邊際批次總價=$%.2f, 逐筆累加總價=$%.2f (一致)%n",
-                flatPrice, batchQuote.totalPrice(), stepByStepTotal);
+        System.out.printf("   OK: 買 %d 個總價=$%.2f, 交易後倍率=%.2fx%n",
+                amount, batchQuote.totalPrice(), after.multiplier());
     }
 
-    /**
-     * 2. 驗證批次出售遞減計價：
-     * 隨著賣出數量增加，邊際單價逐步降低，收購箱分批出售正確遞減。
-     */
-    private static void testBatchSellMarginalPricing(DynamicPricingService pricing) {
-        System.out.println("2. 測試批次出售遞減計價...");
+    private static void testPerTransactionSellQuote(DynamicPricingService pricing) {
+        System.out.println("2. 測試單筆出售交易計數（賣 10 個只推進 1 次倍率）...");
         String key = "test_gold";
         double basePrice = 50.0;
         int activeStock = 5;
         double sellRatio = 0.5;
 
-        // 單件初價
-        double initialUnitSell = pricing.quote(key, basePrice, activeStock).price() * sellRatio;
-
-        // 連續批次 10 件出售
+        double singleSell = pricing.quote(key, basePrice, activeStock).price() * sellRatio;
         DynamicPricingService.BatchQuote sellBatch = pricing.calculateBatchSellQuote(key, basePrice, activeStock, 10, sellRatio);
-        double flatSellIncome = initialUnitSell * 10;
 
-        // 邊際出售總收入應小於扁平初價收入（因為越賣越便宜）
-        if (sellBatch.totalPrice() >= flatSellIncome) {
-            throw new AssertionError(String.format("邊際出售收入 $%.2f 應小於扁平初價收入 $%.2f！",
-                    sellBatch.totalPrice(), flatSellIncome));
+        if (Math.abs(sellBatch.totalPrice() - singleSell * 10) > 1e-4) {
+            throw new AssertionError(String.format("單筆出售總價 $%.2f 應等於單價×數量 $%.2f！",
+                    sellBatch.totalPrice(), singleSell * 10));
+        }
+        if (Math.abs(sellBatch.finalMultiplier() - 0.98) > 1e-6) {
+            throw new AssertionError(String.format("賣 10 個（1 筆交易）後倍率應為 0.98x，實際 %.4fx！",
+                    sellBatch.finalMultiplier()));
+        }
+        if (sellBatch.arbitrageLocked()) {
+            throw new AssertionError("正常收購比例不應觸發套利鎖！");
         }
 
-        // 驗證支援 soldOffset 的分批計算 (例如前 5 件與後 5 件相加等於 10 件批次)
-        DynamicPricingService.BatchQuote part1 = pricing.calculateIncrementalSellQuote(key, basePrice, activeStock, 0, 5, sellRatio);
-        DynamicPricingService.BatchQuote part2 = pricing.calculateIncrementalSellQuote(key, basePrice, activeStock, 5, 5, sellRatio);
-        double combined = part1.totalPrice() + part2.totalPrice();
-
-        if (Math.abs(combined - sellBatch.totalPrice()) > 1e-4) {
-            throw new AssertionError(String.format("分批遞減計算 $%.2f 與全批計算 $%.2f 不一致！",
-                    combined, sellBatch.totalPrice()));
-        }
-
-        System.out.printf("   OK: 扁平初價收益=$%.2f, 邊際出售收益=$%.2f, 前5件=$%.2f, 後5件=$%.2f (成功遞減)%n",
-                flatSellIncome, sellBatch.totalPrice(), part1.totalPrice(), part2.totalPrice());
+        System.out.printf("   OK: 賣 10 個收益=$%.2f, 交易後倍率=%.2fx%n",
+                sellBatch.totalPrice(), sellBatch.finalMultiplier());
     }
 
-    /**
-     * 3. 驗證常規參數下的套利防護：
-     * 玩家先批次買入 50 個拉高物價，再批次賣出 50 個，總利潤必須小於零（淨虧損）。
-     */
     private static void testArbitrageProtectionNormal(DynamicPricingService pricing) {
-        System.out.println("3. 測試常規參數下批次套利防護（買入後立即全數賣出）...");
+        System.out.println("3. 測試常規參數下套利防護（買入後立即全數賣出）...");
         String key = "test_emerald";
         double basePrice = 100.0;
         int activeStock = 5;
         int amount = 50;
-        double sellRatio = 0.6; // 60% 收購比
+        double sellRatio = 0.6;
 
-        // 1. 批次買入 50 個的花費
-        DynamicPricingService.BatchQuote buyQuote = pricing.calculateBatchBuyQuote(key, basePrice, activeStock, amount);
-        double buyCost = buyQuote.totalPrice();
-
-        // 執行買入，市場物價拉高
-        pricing.recordBatchBuy(key, activeStock, amount);
-
-        // 2. 批次賣出 50 個的收入
-        DynamicPricingService.BatchQuote sellQuote = pricing.calculateBatchSellQuote(key, basePrice, activeStock, amount, sellRatio);
-        double sellIncome = sellQuote.totalPrice();
+        double buyCost = pricing.calculateBatchBuyQuote(key, basePrice, activeStock, amount).totalPrice();
+        pricing.recordBuy(key, activeStock);
+        double sellIncome = pricing.calculateBatchSellQuote(key, basePrice, activeStock, amount, sellRatio).totalPrice();
 
         double profit = sellIncome - buyCost;
         if (profit >= 0) {
-            throw new AssertionError(String.format("致命套利漏洞仍然存在！買入花費 $%.2f，賣出收入 $%.2f，套利獲利 $%.2f >= 0！",
+            throw new AssertionError(String.format("套利漏洞存在！買入 $%.2f，賣出 $%.2f，獲利 $%.2f >= 0！",
                     buyCost, sellIncome, profit));
         }
 
-        System.out.printf("   OK: 買入花費=$%.2f, 賣出收入=$%.2f, 玩家淨虧損=$%.2f (套利防護成功生效)%n",
+        System.out.printf("   OK: 買入=$%.2f, 賣出=$%.2f, 玩家淨虧損=$%.2f%n",
                 buyCost, sellIncome, -profit);
     }
 
-    /**
-     * 4. 驗證極端錯誤參數下的套利防護：
-     * 即使管理者誤將 sellRatio 設為 1.5（高於原價收購），套利防護依然強制使出售收入低於買回成本！
-     */
     private static void testArbitrageProtectionExtremeRatio(DynamicPricingService pricing) {
         System.out.println("4. 測試極端異常參數套利防護 (sellRatio = 1.5)...");
         String key = "test_netherite";
@@ -154,60 +117,50 @@ public class DynamicPricingBatchTest {
         int amount = 20;
         double extremeSellRatio = 1.5;
 
-        // 計算出售報價
-        DynamicPricingService.BatchQuote sellQuote = pricing.calculateBatchSellQuote(key, basePrice, activeStock, amount, extremeSellRatio);
+        DynamicPricingService.BatchQuote sellQuote = pricing.calculateBatchSellQuote(
+                key, basePrice, activeStock, amount, extremeSellRatio);
+        if (!sellQuote.arbitrageLocked()) {
+            throw new AssertionError("極端收購比例 1.5x 下應標記 arbitrageLocked=true！");
+        }
 
-        // 模擬在賣出後的市場重新買回 20 個的成本
-        // 驗證套利防護是否強制將總出售收入限制在低於買回成本
-        System.out.printf("   OK: 在極端收購比例 1.5x 下，批次出售金額受套利鎖約束為 $%.2f (杜絕無限印錢)%n",
+        System.out.printf("   OK: 在極端收購比例 1.5x 下，受套利鎖約束為 $%.2f (arbitrageLocked=true)%n",
                 sellQuote.totalPrice());
     }
 
-    /**
-     * 5. 驗證達上限／下限停住，反方向交易 1 次馬上動作
-     */
     private static void testCapStopAndImmediateReverse(DynamicPricingService pricing) {
         System.out.println("5. 測試達下限／上限停住，反方向交易 1 次立即啟動...");
         String key = "test_cap_reverse";
         double basePrice = 100.0;
         int activeStock = 5;
 
-        // 狂賣 200 次，應該停在 0.2x (-80%)
         pricing.recordBatchSell(key, activeStock, 200);
         PriceQuote atMin = pricing.quote(key, basePrice, activeStock);
         if (Math.abs(atMin.multiplier() - 0.2) > 1e-6 || atMin.cap() != PriceQuote.PriceCap.MIN) {
             throw new AssertionError("賣出 200 次後應停在下限 0.2x，實際：" + atMin);
         }
 
-        // 反方向只買 1 次，必須馬上彈回 0.22x (+2%)
         pricing.recordBuy(key, activeStock);
         PriceQuote afterOneBuy = pricing.quote(key, basePrice, activeStock);
         if (Math.abs(afterOneBuy.multiplier() - 0.22) > 1e-6 || afterOneBuy.cap() != PriceQuote.PriceCap.NONE) {
             throw new AssertionError("跌停後買 1 次應立即回升至 0.22x，實際：" + afterOneBuy);
         }
 
-        // 狂買 400 次，應該停在 5.0x (+400%)
         pricing.recordBatchBuy(key, activeStock, 400);
         PriceQuote atMax = pricing.quote(key, basePrice, activeStock);
         if (Math.abs(atMax.multiplier() - 5.0) > 1e-6 || atMax.cap() != PriceQuote.PriceCap.MAX) {
             throw new AssertionError("買入 400 次後應停在上限 5.0x，實際：" + atMax);
         }
 
-        // 反方向只賣 1 次，必須馬上回落至 4.98x (-2%)
         pricing.recordSell(key, activeStock);
         PriceQuote afterOneSell = pricing.quote(key, basePrice, activeStock);
         if (Math.abs(afterOneSell.multiplier() - 4.98) > 1e-6 || afterOneSell.cap() != PriceQuote.PriceCap.NONE) {
             throw new AssertionError("漲停後賣 1 次應立即回落至 4.98x，實際：" + afterOneSell);
         }
 
-        System.out.printf("   OK: 跌停=%.2fx→買1次=%.2fx, 漲停=%.2fx→賣1次=%.2fx (立即反應)%n",
+        System.out.printf("   OK: 跌停=%.2fx→買1次=%.2fx, 漲停=%.2fx→賣1次=%.2fx%n",
                 atMin.multiplier(), afterOneBuy.multiplier(), atMax.multiplier(), afterOneSell.multiplier());
     }
 
-    /**
-     * 6. 驗證歷史殘留超賣／超買資料（例如調高 min-multiplier 或調低 max-multiplier）後，
-     * 反方向交易 1 次仍會先拉回邊界並立即動作。
-     */
     private static void testOvershotCapImmediateReverse(DynamicPricingService pricing) throws Exception {
         System.out.println("6. 測試超出邊界之歷史資料，反方向交易 1 次立即拉回並啟動...");
         Field marketField = DynamicPricingService.class.getDeclaredField("market");
@@ -218,7 +171,6 @@ public class DynamicPricingBatchTest {
         double basePrice = 100.0;
         int activeStock = 5;
 
-        // 模擬歷史超賣：sells = 100（rawMult = -1.0，遠低於下限 0.2）
         market.put("test_oversell", new MarketData(0, 100));
         pricing.recordBuy("test_oversell", activeStock);
         PriceQuote afterBuy = pricing.quote("test_oversell", basePrice, activeStock);
@@ -226,7 +178,6 @@ public class DynamicPricingBatchTest {
             throw new AssertionError("超賣狀態買 1 次應拉回下限並立即升至 0.22x，實際：" + afterBuy);
         }
 
-        // 模擬歷史超買：buys = 400（rawMult = 9.0，遠高於上限 5.0）
         market.put("test_overbuy", new MarketData(400, 0));
         pricing.recordSell("test_overbuy", activeStock);
         PriceQuote afterSell = pricing.quote("test_overbuy", basePrice, activeStock);
@@ -234,8 +185,72 @@ public class DynamicPricingBatchTest {
             throw new AssertionError("超買狀態賣 1 次應拉回上限並立即降至 4.98x，實際：" + afterSell);
         }
 
-        System.out.printf("   OK: 超賣拉回→買1次=%.2fx, 超買拉回→賣1次=%.2fx (立即反應)%n",
+        System.out.printf("   OK: 超賣拉回→買1次=%.2fx, 超買拉回→賣1次=%.2fx%n",
                 afterBuy.multiplier(), afterSell.multiplier());
+    }
+
+    private static void testInvalidMinMaxMultiplierGuard(ShopPlugin plugin, DynamicPricingService pricing) {
+        System.out.println("7. 測試 min-multiplier > max-multiplier 自動對調防呆...");
+        var cfg = plugin.getConfig();
+        double origMin = cfg.getDouble("dynamic-pricing.min-multiplier");
+        double origMax = cfg.getDouble("dynamic-pricing.max-multiplier");
+        try {
+            cfg.set("dynamic-pricing.min-multiplier", 3.0);
+            cfg.set("dynamic-pricing.max-multiplier", 0.5);
+            // 透過反射避開 Bukkit getLogger() 在 mock 環境回傳 null
+            Field warnedField = DynamicPricingService.class.getDeclaredField("warnedInvalidMultRange");
+            warnedField.setAccessible(true);
+            warnedField.setBoolean(pricing, true);
+
+            PriceQuote q = pricing.quote("test_swap_guard", 100.0, 5);
+            if (Math.abs(q.multiplier() - 1.0) > 1e-6) {
+                throw new AssertionError("對調後 [0.5, 3.0] 正常價格倍率應為 1.0x，實際：" + q);
+            }
+            System.out.printf("   OK: 誤設 [3.0, 0.5] 已安全對調，未鎖死物價 (multiplier=%.2fx)%n", q.multiplier());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        } finally {
+            cfg.set("dynamic-pricing.min-multiplier", origMin);
+            cfg.set("dynamic-pricing.max-multiplier", origMax);
+        }
+    }
+
+    private static void testResetItemMarket(DynamicPricingService pricing) {
+        System.out.println("8. 測試 resetItemMarket 重置單項動態倍率...");
+        String key = "test_reset";
+        pricing.recordBatchBuy(key, 5, 10);
+        if (Math.abs(pricing.quote(key, 100.0, 5).multiplier() - 1.2) > 1e-6) {
+            throw new AssertionError("買 10 次後倍率應為 1.2x");
+        }
+        boolean removed = pricing.resetItemMarket(key);
+        if (!removed) {
+            throw new AssertionError("resetItemMarket 應回傳 true");
+        }
+        if (Math.abs(pricing.quote(key, 100.0, 5).multiplier() - 1.0) > 1e-6) {
+            throw new AssertionError("重置後倍率應回到 1.0x");
+        }
+        System.out.println("   OK: 已清除殘留動態倍率並回到 1.00x");
+    }
+
+    private static void testPriceBreakdownAndBounds(ShopPlugin plugin, DynamicPricingService pricing) {
+        System.out.println("9. 測試價格上下限夾限與 PriceBreakdownFormatter 輸出...");
+        plugin.getConfig().set("shop.pricing.max-price", 150.0);
+        try {
+            String key = "test_breakdown";
+            pricing.recordBatchBuy(key, 5, 30); // +60% → 160 被上限 150 夾住
+            PriceQuote q = pricing.quote(key, 100.0, 5);
+            if (Math.abs(q.fixedPrice() - 100.0) > 1e-6 || Math.abs(q.price() - 150.0) > 1e-6) {
+                throw new AssertionError("定價應為 100、實際價應被夾在 150，實際：" + q);
+            }
+            var lines = PriceBreakdownFormatter.formatLines(null, null, q, v -> String.format("$%.1f", v), false);
+            if (lines.size() != 3 || !lines.get(0).contains("定價：$100.0") || !lines.get(1).contains("動態")
+                    || !lines.get(1).contains("達金額上限") || !lines.get(2).contains("實際價：$150.0")) {
+                throw new AssertionError("價格明細格式不符預期：" + lines);
+            }
+            System.out.println("   OK: " + String.join(" / ", lines));
+        } finally {
+            plugin.getConfig().set("shop.pricing.max-price", 100000.0);
+        }
     }
 
     private static ShopPlugin createMockPlugin() throws Exception {
@@ -253,8 +268,10 @@ public class DynamicPricingBatchTest {
         config.set("dynamic-pricing.reference-stock", 5);
         config.set("dynamic-pricing.min-multiplier", 0.2);
         config.set("dynamic-pricing.max-multiplier", 5.0);
+        config.set("shop.pricing.min-price", 0.01);
+        config.set("shop.pricing.max-price", 100000.0);
+        config.set("shop.pricing.round-to", 0.01);
 
-        // 設置 JavaPlugin 的 newConfig 欄位
         Class<?> current = ShopPlugin.class;
         Field configField = null;
         while (current != null) {
