@@ -21,6 +21,8 @@ public class DynamicPricingBatchTest {
         testBatchSellMarginalPricing(pricing);
         testArbitrageProtectionNormal(pricing);
         testArbitrageProtectionExtremeRatio(pricing);
+        testCapStopAndImmediateReverse(pricing);
+        testOvershotCapImmediateReverse(pricing);
 
         System.out.println("==================================================");
         System.out.println("DynamicPricingBatchTest ALL PASSED 100%!");
@@ -159,6 +161,81 @@ public class DynamicPricingBatchTest {
         // 驗證套利防護是否強制將總出售收入限制在低於買回成本
         System.out.printf("   OK: 在極端收購比例 1.5x 下，批次出售金額受套利鎖約束為 $%.2f (杜絕無限印錢)%n",
                 sellQuote.totalPrice());
+    }
+
+    /**
+     * 5. 驗證達上限／下限停住，反方向交易 1 次馬上動作
+     */
+    private static void testCapStopAndImmediateReverse(DynamicPricingService pricing) {
+        System.out.println("5. 測試達下限／上限停住，反方向交易 1 次立即啟動...");
+        String key = "test_cap_reverse";
+        double basePrice = 100.0;
+        int activeStock = 5;
+
+        // 狂賣 200 次，應該停在 0.2x (-80%)
+        pricing.recordBatchSell(key, activeStock, 200);
+        PriceQuote atMin = pricing.quote(key, basePrice, activeStock);
+        if (Math.abs(atMin.multiplier() - 0.2) > 1e-6 || atMin.cap() != PriceQuote.PriceCap.MIN) {
+            throw new AssertionError("賣出 200 次後應停在下限 0.2x，實際：" + atMin);
+        }
+
+        // 反方向只買 1 次，必須馬上彈回 0.22x (+2%)
+        pricing.recordBuy(key, activeStock);
+        PriceQuote afterOneBuy = pricing.quote(key, basePrice, activeStock);
+        if (Math.abs(afterOneBuy.multiplier() - 0.22) > 1e-6 || afterOneBuy.cap() != PriceQuote.PriceCap.NONE) {
+            throw new AssertionError("跌停後買 1 次應立即回升至 0.22x，實際：" + afterOneBuy);
+        }
+
+        // 狂買 400 次，應該停在 5.0x (+400%)
+        pricing.recordBatchBuy(key, activeStock, 400);
+        PriceQuote atMax = pricing.quote(key, basePrice, activeStock);
+        if (Math.abs(atMax.multiplier() - 5.0) > 1e-6 || atMax.cap() != PriceQuote.PriceCap.MAX) {
+            throw new AssertionError("買入 400 次後應停在上限 5.0x，實際：" + atMax);
+        }
+
+        // 反方向只賣 1 次，必須馬上回落至 4.98x (-2%)
+        pricing.recordSell(key, activeStock);
+        PriceQuote afterOneSell = pricing.quote(key, basePrice, activeStock);
+        if (Math.abs(afterOneSell.multiplier() - 4.98) > 1e-6 || afterOneSell.cap() != PriceQuote.PriceCap.NONE) {
+            throw new AssertionError("漲停後賣 1 次應立即回落至 4.98x，實際：" + afterOneSell);
+        }
+
+        System.out.printf("   OK: 跌停=%.2fx→買1次=%.2fx, 漲停=%.2fx→賣1次=%.2fx (立即反應)%n",
+                atMin.multiplier(), afterOneBuy.multiplier(), atMax.multiplier(), afterOneSell.multiplier());
+    }
+
+    /**
+     * 6. 驗證歷史殘留超賣／超買資料（例如調高 min-multiplier 或調低 max-multiplier）後，
+     * 反方向交易 1 次仍會先拉回邊界並立即動作。
+     */
+    private static void testOvershotCapImmediateReverse(DynamicPricingService pricing) throws Exception {
+        System.out.println("6. 測試超出邊界之歷史資料，反方向交易 1 次立即拉回並啟動...");
+        Field marketField = DynamicPricingService.class.getDeclaredField("market");
+        marketField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, MarketData> market = (java.util.Map<String, MarketData>) marketField.get(pricing);
+
+        double basePrice = 100.0;
+        int activeStock = 5;
+
+        // 模擬歷史超賣：sells = 100（rawMult = -1.0，遠低於下限 0.2）
+        market.put("test_oversell", new MarketData(0, 100));
+        pricing.recordBuy("test_oversell", activeStock);
+        PriceQuote afterBuy = pricing.quote("test_oversell", basePrice, activeStock);
+        if (Math.abs(afterBuy.multiplier() - 0.22) > 1e-6) {
+            throw new AssertionError("超賣狀態買 1 次應拉回下限並立即升至 0.22x，實際：" + afterBuy);
+        }
+
+        // 模擬歷史超買：buys = 400（rawMult = 9.0，遠高於上限 5.0）
+        market.put("test_overbuy", new MarketData(400, 0));
+        pricing.recordSell("test_overbuy", activeStock);
+        PriceQuote afterSell = pricing.quote("test_overbuy", basePrice, activeStock);
+        if (Math.abs(afterSell.multiplier() - 4.98) > 1e-6) {
+            throw new AssertionError("超買狀態賣 1 次應拉回上限並立即降至 4.98x，實際：" + afterSell);
+        }
+
+        System.out.printf("   OK: 超賣拉回→買1次=%.2fx, 超買拉回→賣1次=%.2fx (立即反應)%n",
+                afterBuy.multiplier(), afterSell.multiplier());
     }
 
     private static ShopPlugin createMockPlugin() throws Exception {

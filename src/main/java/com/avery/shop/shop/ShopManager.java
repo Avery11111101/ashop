@@ -301,8 +301,8 @@ public final class ShopManager {
         }
         
         sellPrice = Math.max(0.01, sellPrice);
-        var sellChange = buyQuote.changePercent() * ratio;
-        return new PriceQuote(sellPrice, buyQuote.multiplier() * ratio, sellChange, buyQuote.cap());
+        // 收購價相對於基準收購價的真實漲跌幅與購買價同比例，不再額外乘上 sellRatio
+        return new PriceQuote(sellPrice, buyQuote.multiplier(), buyQuote.changePercent(), buyQuote.cap());
     }
 
     private double resolveSellRatio(ItemStack item) {

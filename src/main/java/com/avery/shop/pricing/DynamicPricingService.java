@@ -262,6 +262,14 @@ public final class DynamicPricingService {
             double unitPrice = Math.max(0.01, basePrice * clampedMult);
             totalPrice += unitPrice;
 
+            // 若原本低於下限，先拉回下限再計入本次買入，確保反方向變動立即生效
+            if (rawMult < cfg.minMult - CAP_EPSILON) {
+                double[] adjusted = alignToMinCap(simBuys, simSells, rawMult, cfg);
+                simBuys = adjusted[0];
+                simSells = adjusted[1];
+                rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
+            }
+            // 未達上限才推升價格；達上限則停住
             if (rawMult < cfg.maxMult - CAP_EPSILON) {
                 simBuys += 1.0;
             }
@@ -312,6 +320,12 @@ public final class DynamicPricingService {
         // 1. 先模擬同批次在此之前已賣出的 soldOffset 次對市場價格的推進（遞減效應）
         for (int i = 0; i < soldOffset; i++) {
             double rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
+            if (rawMult > cfg.maxMult + CAP_EPSILON) {
+                double[] adjusted = alignToMaxCap(simBuys, simSells, rawMult, cfg);
+                simBuys = adjusted[0];
+                simSells = adjusted[1];
+                rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
+            }
             if (rawMult > cfg.minMult + CAP_EPSILON) {
                 simSells += 1.0;
             }
@@ -325,6 +339,14 @@ public final class DynamicPricingService {
             double unitPrice = Math.max(0.01, basePrice * clampedMult * sellRatio * factor);
             totalIncome += unitPrice;
 
+            // 若原本高於上限，先拉回上限再計入本次賣出，確保反方向變動立即生效
+            if (rawMult > cfg.maxMult + CAP_EPSILON) {
+                double[] adjusted = alignToMaxCap(simBuys, simSells, rawMult, cfg);
+                simBuys = adjusted[0];
+                simSells = adjusted[1];
+                rawMult = rawMultiplier(simBuys, simSells, activeStock, cfg);
+            }
+            // 未達下限才壓低價格；達下限則停住
             if (rawMult > cfg.minMult + CAP_EPSILON) {
                 simSells += 1.0;
             }
@@ -349,11 +371,18 @@ public final class DynamicPricingService {
     private double simulateBatchBuyCost(double startBuys, double startSells, double basePrice,
                                         int activeStock, int amount, PricingConfig cfg) {
         double currentBuys = startBuys;
+        double currentSells = startSells;
         double cost = 0.0;
         for (int i = 0; i < amount; i++) {
-            double rawMult = rawMultiplier(currentBuys, startSells, activeStock, cfg);
+            double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
             double clampedMult = clamp(rawMult, cfg.minMult, cfg.maxMult);
             cost += Math.max(0.01, basePrice * clampedMult);
+            if (rawMult < cfg.minMult - CAP_EPSILON) {
+                double[] adjusted = alignToMinCap(currentBuys, currentSells, rawMult, cfg);
+                currentBuys = adjusted[0];
+                currentSells = adjusted[1];
+                rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+            }
             if (rawMult < cfg.maxMult - CAP_EPSILON) {
                 currentBuys += 1.0;
             }
@@ -369,7 +398,8 @@ public final class DynamicPricingService {
     }
 
     /**
-     * 批次記錄購買：全部交易寫入 total-buys / allBuys；僅在未達漲停時增加有效 buys
+     * 批次記錄購買：全部交易寫入 allBuys；
+     * 達上限時停住不再增加有效 buys；若原低於下限，先拉回下限再計入本次買入，確保反方向變動立即生效
      */
     public void recordBatchBuy(String catalogKey, int activeStock, int amount) {
         if (!isEnabled() || catalogKey == null || amount <= 0) return;
@@ -377,17 +407,25 @@ public final class DynamicPricingService {
         var cfg = readConfig();
         double currentBuys = data.getTotalBuys();
         double currentSells = data.getTotalSells();
-        int effectiveBuys = 0;
+        boolean changed = false;
         for (int i = 0; i < amount; i++) {
             double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+            if (rawMult < cfg.minMult - CAP_EPSILON) {
+                double[] adjusted = alignToMinCap(currentBuys, currentSells, rawMult, cfg);
+                currentBuys = adjusted[0];
+                currentSells = adjusted[1];
+                changed = true;
+                rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+            }
             if (rawMult < cfg.maxMult - CAP_EPSILON) {
                 currentBuys += 1.0;
-                effectiveBuys++;
+                changed = true;
             }
             data.recordAllBuy();
         }
-        if (effectiveBuys > 0) {
-            data.setTotalBuys(data.getTotalBuys() + effectiveBuys);
+        if (changed) {
+            data.setTotalBuys(currentBuys);
+            data.setTotalSells(currentSells);
         }
     }
 
@@ -399,7 +437,8 @@ public final class DynamicPricingService {
     }
 
     /**
-     * 批次記錄出售：全部交易寫入 total-sells / allSells；僅在未達跌停時增加有效 sells
+     * 批次記錄出售：全部交易寫入 allSells；
+     * 達下限時停住不再增加有效 sells；若原高於上限，先拉回上限再計入本次賣出，確保反方向變動立即生效
      */
     public void recordBatchSell(String catalogKey, int activeStock, int amount) {
         if (!isEnabled() || catalogKey == null || amount <= 0) return;
@@ -407,17 +446,25 @@ public final class DynamicPricingService {
         var cfg = readConfig();
         double currentBuys = data.getTotalBuys();
         double currentSells = data.getTotalSells();
-        int effectiveSells = 0;
+        boolean changed = false;
         for (int i = 0; i < amount; i++) {
             double rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+            if (rawMult > cfg.maxMult + CAP_EPSILON) {
+                double[] adjusted = alignToMaxCap(currentBuys, currentSells, rawMult, cfg);
+                currentBuys = adjusted[0];
+                currentSells = adjusted[1];
+                changed = true;
+                rawMult = rawMultiplier(currentBuys, currentSells, activeStock, cfg);
+            }
             if (rawMult > cfg.minMult + CAP_EPSILON) {
                 currentSells += 1.0;
-                effectiveSells++;
+                changed = true;
             }
             data.recordAllSell();
         }
-        if (effectiveSells > 0) {
-            data.setTotalSells(data.getTotalSells() + effectiveSells);
+        if (changed) {
+            data.setTotalBuys(currentBuys);
+            data.setTotalSells(currentSells);
         }
     }
 
@@ -448,6 +495,40 @@ public final class DynamicPricingService {
 
     private static double rawMultiplier(MarketData data, int activeStock, PricingConfig cfg) {
         return rawMultiplier(data.getTotalBuys(), data.getTotalSells(), activeStock, cfg);
+    }
+
+    /**
+     * 若歷史資料或設定調整導致 rawMult 低於下限，將有效計次拉回恰好等於下限的位置
+     */
+    private static double[] alignToMinCap(double buys, double sells, double rawMult, PricingConfig cfg) {
+        double deficit = cfg.minMult - rawMult;
+        if (deficit <= CAP_EPSILON) return new double[]{buys, sells};
+        if (cfg.perSell > 0) {
+            double reduce = Math.min(sells, deficit / cfg.perSell);
+            sells -= reduce;
+            deficit -= reduce * cfg.perSell;
+        }
+        if (deficit > CAP_EPSILON && cfg.perBuy > 0) {
+            buys += deficit / cfg.perBuy;
+        }
+        return new double[]{buys, sells};
+    }
+
+    /**
+     * 若歷史資料或設定調整導致 rawMult 高於上限，將有效計次拉回恰好等於上限的位置
+     */
+    private static double[] alignToMaxCap(double buys, double sells, double rawMult, PricingConfig cfg) {
+        double excess = rawMult - cfg.maxMult;
+        if (excess <= CAP_EPSILON) return new double[]{buys, sells};
+        if (cfg.perBuy > 0) {
+            double reduce = Math.min(buys, excess / cfg.perBuy);
+            buys -= reduce;
+            excess -= reduce * cfg.perBuy;
+        }
+        if (excess > CAP_EPSILON && cfg.perSell > 0) {
+            sells += excess / cfg.perSell;
+        }
+        return new double[]{buys, sells};
     }
 
     private static double clamp(double value, double min, double max) {
