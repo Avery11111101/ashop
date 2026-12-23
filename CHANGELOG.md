@@ -3,6 +3,18 @@
 All notable changes to ashop are documented here.  
 ashop 的所有重要變更皆記錄於此。
 
+## [1.15.1] - 2026-12-23
+
+### Fixed / 修復
+- **Persisted Auto-Reversion Schedule & Clearer Status Logs (物價自動回歸時間序列化與狀態日誌優化)**:
+  - Persisted `meta.last-reversion-at` (epoch ms) in `market-data.yml` via `MarketStorage.loadSnapshot()` / `saveSnapshot()` so server restarts and `/shop reload` no longer reset the reversion countdown (overdue cycles run automatically within 1 minute of startup).
+  - Updated `AsyncSaveService.flushAsync()` to preserve `meta.last-reversion-at` during async trade saves.
+  - Changed `DynamicPricingService.startReversionTask()` to poll every 1 minute via `checkAndRunDueReversion()`, initialize the timestamp on first enable, always persist timestamps on due checks, and log clear startup status when `auto-reversion.enabled` or `dynamic-pricing.system-shop` is `false`.
+  **物價自動回歸時間序列化與狀態日誌優化**：
+  - 透過 `MarketStorage.loadSnapshot()` / `saveSnapshot()` 在 `market-data.yml` 持久化 `meta.last-reversion-at`（epoch 毫秒），伺服器重啟與 `/shop reload` 不再重置倒數計時（若停機期間已超過週期，啟動後 1 分鐘內會自動補跑）。
+  - 同步調整 `AsyncSaveService.flushAsync()`，避免交易非同步存檔覆寫遺失 `meta.last-reversion-at`。
+  - `DynamicPricingService.startReversionTask()` 改為每 1 分鐘透過 `checkAndRunDueReversion()` 檢查到期時間、首次啟用時初始化起算點、到期檢查時固定落盤時間戳，並在 `auto-reversion.enabled` 或 `dynamic-pricing.system-shop` 為 `false` 時輸出明確提示日誌。
+
 ## [1.15.0] - 2026-12-21
 
 ### Added / 新增功能
