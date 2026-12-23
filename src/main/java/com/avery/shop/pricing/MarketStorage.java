@@ -12,20 +12,28 @@ import java.util.Map;
 /**
  * 市場統計持久化
  * <p>
- * buys / sells：有效計價次數；total-buys / total-sells：含漲停／跌停期間的全部交易
+ * buys / sells：有效計價次數；total-buys / total-sells：含漲停／跌停期間的全部交易；
+ * meta.last-reversion-at：上次執行物價自動回歸的時間戳（epoch 毫秒）
  */
 public final class MarketStorage {
+
+    public record MarketSnapshot(Map<String, MarketData> items, long lastReversionAt) {}
 
     private MarketStorage() {}
 
     public static Map<String, MarketData> load(ShopPlugin plugin) {
+        return loadSnapshot(plugin).items();
+    }
+
+    public static MarketSnapshot loadSnapshot(ShopPlugin plugin) {
         var file = getFile(plugin);
         var result = new HashMap<String, MarketData>();
-        if (!file.exists()) return result;
+        if (!file.exists()) return new MarketSnapshot(result, 0L);
 
         var yaml = YamlConfiguration.loadConfiguration(file);
+        long lastReversionAt = Math.max(0L, yaml.getLong("meta.last-reversion-at", 0L));
         var section = yaml.getConfigurationSection("items");
-        if (section == null) return result;
+        if (section == null) return new MarketSnapshot(result, lastReversionAt);
 
         for (var key : section.getKeys(false)) {
             var buys = section.getDouble(key + ".buys", 0.0);
@@ -34,12 +42,20 @@ public final class MarketStorage {
             var allSells = section.getInt(key + ".total-sells", (int) Math.round(sells));
             result.put(key, new MarketData(buys, sells, allBuys, allSells));
         }
-        return result;
+        return new MarketSnapshot(result, lastReversionAt);
     }
 
     public static void save(ShopPlugin plugin, Map<String, MarketData> market) {
+        saveSnapshot(plugin, market, 0L);
+    }
+
+    public static void saveSnapshot(ShopPlugin plugin, Map<String, MarketData> market, long lastReversionAt) {
         var file = getFile(plugin);
         var yaml = new YamlConfiguration();
+
+        if (lastReversionAt > 0L) {
+            yaml.set("meta.last-reversion-at", lastReversionAt);
+        }
 
         for (var entry : market.entrySet()) {
             var path = "items." + entry.getKey();

@@ -20,12 +20,14 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class DynamicPricingService {
 
     private static final double CAP_EPSILON = 1e-9;
+    private static final long REVERSION_CHECK_TICKS = 60 * 20L;
 
     private final ShopPlugin plugin;
     private final ItemCatalog catalog;
     private final Object marketLock = new Object();
     private final Map<String, MarketData> market = new ConcurrentHashMap<>();
     private org.bukkit.scheduler.BukkitTask reversionTask;
+    private volatile long lastReversionAt = 0L;
     private volatile boolean warnedInvalidMultRange = false;
 
     public DynamicPricingService(ShopPlugin plugin, ItemCatalog catalog) {
@@ -34,9 +36,11 @@ public final class DynamicPricingService {
     }
 
     public void load() {
+        var loaded = MarketStorage.loadSnapshot(plugin);
         synchronized (marketLock) {
             market.clear();
-            market.putAll(MarketStorage.load(plugin));
+            market.putAll(loaded.items());
+            lastReversionAt = loaded.lastReversionAt();
         }
         checkAndMigrateConfig();
         startReversionTask();
@@ -44,10 +48,20 @@ public final class DynamicPricingService {
 
     public void save() {
         Map<String, MarketData> snapshot;
+        long savedLastReversionAt;
         synchronized (marketLock) {
             snapshot = Map.copyOf(market);
+            savedLastReversionAt = lastReversionAt;
         }
-        MarketStorage.save(plugin, snapshot);
+        MarketStorage.saveSnapshot(plugin, snapshot, savedLastReversionAt);
+    }
+
+    public long getLastReversionAt() {
+        return lastReversionAt;
+    }
+
+    public void setLastReversionAt(long lastReversionAt) {
+        this.lastReversionAt = Math.max(0L, lastReversionAt);
     }
 
     /**
@@ -89,26 +103,72 @@ public final class DynamicPricingService {
 
     public void startReversionTask() {
         stopReversionTask();
-        if (!isEnabled() || !isAutoReversionEnabled()) {
+        if (!isEnabled()) {
+            return;
+        }
+        if (!isAutoReversionEnabled()) {
+            plugin.getLogger().info("[物價自動回歸] 目前已停用 (dynamic-pricing.auto-reversion.enabled: false)");
+            return;
+        }
+        if (!plugin.getConfig().getBoolean("dynamic-pricing.system-shop", true)) {
+            plugin.getLogger().warning("[物價自動回歸] 未啟動：dynamic-pricing.system-shop 為 false");
             return;
         }
 
-        int intervalMinutes = plugin.getConfig().getInt("dynamic-pricing.auto-reversion.interval-minutes", 60);
-        intervalMinutes = Math.max(1, intervalMinutes);
-        long ticks = intervalMinutes * 60 * 20L;
+        int intervalMinutes = Math.max(1, plugin.getConfig().getInt("dynamic-pricing.auto-reversion.interval-minutes", 60));
+        long intervalMillis = intervalMinutes * 60_000L;
+        long now = System.currentTimeMillis();
+        if (lastReversionAt <= 0L) {
+            lastReversionAt = now;
+            save();
+        }
+        long remainingMinutes = Math.max(0L, (intervalMillis - (now - lastReversionAt) + 59_999L) / 60_000L);
 
         reversionTask = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
             try {
-                processAutoReversion();
+                checkAndRunDueReversion(System.currentTimeMillis());
             } catch (Exception e) {
                 plugin.getLogger().warning("物價自動回歸任務執行異常：" + e.getMessage());
             }
-        }, ticks, ticks);
+        }, REVERSION_CHECK_TICKS, REVERSION_CHECK_TICKS);
 
-        plugin.getLogger().info("已啟動物價自動回歸任務，執行週期：每 " + intervalMinutes + " 分鐘一次");
+        plugin.getLogger().info(String.format(
+                "已啟動物價自動回歸任務，執行週期：每 %d 分鐘一次（每 1 分鐘檢查到期，距下次回歸約 %d 分鐘）",
+                intervalMinutes, remainingMinutes
+        ));
+    }
+
+    /**
+     * 依持久化時間戳檢查是否已達回歸週期；到期時執行回歸並寫回新的執行時間。
+     */
+    public int checkAndRunDueReversion(long nowMillis) {
+        if (!isEnabled() || !isAutoReversionEnabled()) {
+            return 0;
+        }
+        if (!plugin.getConfig().getBoolean("dynamic-pricing.system-shop", true)) {
+            return 0;
+        }
+
+        int intervalMinutes = Math.max(1, plugin.getConfig().getInt("dynamic-pricing.auto-reversion.interval-minutes", 60));
+        long intervalMillis = intervalMinutes * 60_000L;
+        if (lastReversionAt <= 0L) {
+            lastReversionAt = nowMillis;
+            save();
+            return 0;
+        }
+        if (nowMillis - lastReversionAt < intervalMillis) {
+            return 0;
+        }
+
+        int adjusted = processAutoReversionInternal(nowMillis, true);
+        return adjusted;
     }
 
     public int processAutoReversion() {
+        return processAutoReversionInternal(System.currentTimeMillis(), false);
+    }
+
+    private int processAutoReversionInternal(long nowMillis, boolean alwaysPersistTimestamp) {
         if (!isEnabled() || !isAutoReversionEnabled()) {
             return 0;
         }
@@ -124,6 +184,10 @@ public final class DynamicPricingService {
         double decreaseDelta = decreaseRatePercent / 100.0;
 
         if (cfg.perBuy <= 0 && cfg.perSell <= 0) {
+            if (alwaysPersistTimestamp) {
+                lastReversionAt = nowMillis;
+                save();
+            }
             return 0;
         }
 
@@ -183,11 +247,14 @@ public final class DynamicPricingService {
                     ));
                 }
             }
+            lastReversionAt = nowMillis;
         }
 
         if (adjustedCount > 0) {
             save();
             plugin.getLogger().info("[物價自動回歸] 已完成週期性物價調整，共調整 " + adjustedCount + " 項商品價格向基準值靠攏");
+        } else if (alwaysPersistTimestamp) {
+            save();
         }
         return adjustedCount;
     }

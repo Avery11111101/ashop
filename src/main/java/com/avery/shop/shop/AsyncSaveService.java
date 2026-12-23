@@ -44,12 +44,14 @@ public final class AsyncSaveService {
         dirty = false;
         List<ShopListing> snapshot;
         Map<String, com.avery.shop.pricing.MarketData> marketSnapshot;
+        long lastReversionAt;
         synchronized (shopManager.getListingLock()) {
             snapshot = new ArrayList<>(shopManager.getListingsInternal());
             marketSnapshot = shopManager.getPricing().getMarketSnapshot();
+            lastReversionAt = shopManager.getPricing().getLastReversionAt();
         }
         ShopStorage.save(plugin, snapshot);
-        MarketStorage.save(plugin, marketSnapshot);
+        MarketStorage.saveSnapshot(plugin, marketSnapshot, lastReversionAt);
     }
 
     /** 關服時同步寫入 */

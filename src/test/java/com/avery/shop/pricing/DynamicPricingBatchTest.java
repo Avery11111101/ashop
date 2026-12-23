@@ -26,6 +26,8 @@ public class DynamicPricingBatchTest {
         testInvalidMinMaxMultiplierGuard(plugin, pricing);
         testResetItemMarket(pricing);
         testPriceBreakdownAndBounds(plugin, pricing);
+        testMarketStorageReversionTimestampRoundTrip();
+        testAutoReversionDueCheckAndAdjustment();
 
         System.out.println("==================================================");
         System.out.println("DynamicPricingBatchTest ALL PASSED 100%!");
@@ -288,5 +290,108 @@ public class DynamicPricingBatchTest {
         }
 
         return plugin;
+    }
+
+    private static void testMarketStorageReversionTimestampRoundTrip() throws Exception {
+        System.out.println("10. 測試 MarketStorage 序列化／反序列化 last-reversion-at...");
+        java.io.File tempDir = java.nio.file.Files.createTempDirectory("ashop_market_test").toFile();
+        try {
+            ShopPlugin plugin = createMockPluginWithIO(tempDir);
+            var data = new java.util.HashMap<String, MarketData>();
+            data.put("minecraft:diamond", new MarketData(12.5, 2.0, 15, 2));
+            long expectedTs = 1766491200000L;
+
+            MarketStorage.saveSnapshot(plugin, data, expectedTs);
+            var loaded = MarketStorage.loadSnapshot(plugin);
+
+            if (loaded.lastReversionAt() != expectedTs) {
+                throw new AssertionError("lastReversionAt 反序列化不一致：預期 " + expectedTs + "，實際 " + loaded.lastReversionAt());
+            }
+            var item = loaded.items().get("minecraft:diamond");
+            if (item == null || Math.abs(item.getTotalBuys() - 12.5) > 1e-6 || Math.abs(item.getTotalSells() - 2.0) > 1e-6) {
+                throw new AssertionError("商品市場資料反序列化不一致：" + item);
+            }
+            System.out.println("   OK: meta.last-reversion-at 與商品資料完整保存並還原");
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    private static void testAutoReversionDueCheckAndAdjustment() throws Exception {
+        System.out.println("11. 測試 checkAndRunDueReversion 到期檢查、回歸調整與時間戳持久化...");
+        java.io.File tempDir = java.nio.file.Files.createTempDirectory("ashop_reversion_test").toFile();
+        try {
+            ShopPlugin plugin = createMockPluginWithIO(tempDir);
+            plugin.getConfig().set("dynamic-pricing.system-shop", true);
+            plugin.getConfig().set("dynamic-pricing.auto-reversion.enabled", true);
+            plugin.getConfig().set("dynamic-pricing.auto-reversion.interval-minutes", 60);
+            plugin.getConfig().set("dynamic-pricing.auto-reversion.increase-rate-percent", 1.0);
+            plugin.getConfig().set("dynamic-pricing.auto-reversion.decrease-rate-percent", 1.0);
+
+            DynamicPricingService pricing = new DynamicPricingService(plugin, null);
+            String key = "test_revert_item";
+            pricing.recordBatchBuy(key, 5, 10); // +20% (1.20x)
+
+            long baseNow = 1766500000000L;
+            pricing.setLastReversionAt(baseNow - 10 * 60_000L); // 僅過 10 分鐘
+            int notDue = pricing.checkAndRunDueReversion(baseNow);
+            if (notDue != 0) {
+                throw new AssertionError("未滿週期不應執行回歸，實際調整數：" + notDue);
+            }
+            if (Math.abs(pricing.quote(key, 100.0, 5).multiplier() - 1.20) > 1e-6) {
+                throw new AssertionError("未滿週期時倍率應維持 1.20x");
+            }
+
+            long dueNow = baseNow + 60 * 60_000L; // 已超過 60 分鐘
+            int adjusted = pricing.checkAndRunDueReversion(dueNow);
+            if (adjusted != 1) {
+                throw new AssertionError("到期後應調整 1 項商品，實際：" + adjusted);
+            }
+            double afterMult = pricing.quote(key, 100.0, 5).multiplier();
+            if (Math.abs(afterMult - 1.19) > 1e-6) {
+                throw new AssertionError("跌幅 1% 後倍率應為 1.19x，實際：" + afterMult);
+            }
+
+            var persisted = MarketStorage.loadSnapshot(plugin);
+            if (persisted.lastReversionAt() != dueNow) {
+                throw new AssertionError("到期執行後 lastReversionAt 應寫入磁碟為 " + dueNow + "，實際：" + persisted.lastReversionAt());
+            }
+            System.out.printf("   OK: 未到期略過，到期後 1.20x→%.2fx 並已寫入 last-reversion-at%n", afterMult);
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    private static ShopPlugin createMockPluginWithIO(java.io.File dataFolder) throws Exception {
+        ShopPlugin plugin = createMockPlugin();
+        setFieldOnHierarchy(plugin, "dataFolder", dataFolder);
+        setFieldOnHierarchy(plugin, "logger", java.util.logging.Logger.getLogger("ashop-test"));
+        return plugin;
+    }
+
+    private static void setFieldOnHierarchy(Object target, String name, Object value) throws Exception {
+        Class<?> current = target.getClass();
+        while (current != null) {
+            try {
+                Field f = current.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(target, value);
+                return;
+            } catch (NoSuchFieldException ignored) {
+                current = current.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    private static void deleteRecursively(java.io.File file) {
+        if (file == null || !file.exists()) return;
+        java.io.File[] children = file.listFiles();
+        if (children != null) {
+            for (java.io.File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        file.delete();
     }
 }
